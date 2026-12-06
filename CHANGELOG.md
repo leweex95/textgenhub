@@ -1,6 +1,11 @@
 # Changelog
 
-## 2.0.2
+## 2.0.2 (unreleased)
+
+- Add explicit WebUI, DeepSeek API and local Ollama provider namespaces while retaining legacy Python imports.
+- Install Node dependencies only when browser automation is invoked.
+- Keep master dependency security updates; remove the unrelated graphifyy runtime dependency.
+- Repair npm package exports and add release packaging checks.
 
 - Update Puppeteer and lockfiles to clear high-severity runtime npm advisories.
 - Keep browser-session integration checks manual so pull requests do not queue on an unavailable self-hosted runner.

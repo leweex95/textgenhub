@@ -3,6 +3,7 @@ Simple base provider for all text generation services.
 """
 from pathlib import Path
 import subprocess
+from .. import _ensure_node_deps
 from ..utils.scrape_response import extract_response_json
 
 
@@ -83,6 +84,7 @@ class SimpleProvider:
                 cmd.append("--debug")
                 cmd.append("true")
 
+        _ensure_node_deps()
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=self.cli_script.parent) as proc:
             if proc.stdout is not None:
                 raw_bytes = proc.stdout.read()

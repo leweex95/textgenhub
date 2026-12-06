@@ -5,14 +5,13 @@ import shutil
 
 
 def _ensure_node_deps():
-    if not shutil.which("npm"):
-        raise RuntimeError("npm is not installed or not in PATH")
-
     root = Path(__file__).parent
     node_modules = root / "node_modules"
 
     # Install Node deps for core src/textgenhub
-    if not node_modules.exists():
+    if not any((parent / "node_modules" / "puppeteer" / "package.json").is_file() for parent in (root, *root.parents)):
+        if not shutil.which("npm"):
+            raise RuntimeError("npm is not installed or not in PATH")
         try:
             # On Windows, npm sometimes needs shell=True
             use_shell = sys.platform == "win32"
@@ -23,40 +22,21 @@ def _ensure_node_deps():
             raise
 
 
-# Automatically install Node dependencies on first import
-_ensure_node_deps()
+# Preserve v1.x provider imports while exposing the explicit v2 namespaces.
+from . import webui, api, local
+from .webui import chatgpt, deepseek, grok, perplexity, ChatGPT, DeepSeek, Perplexity
+from .api.deepseek import DeepSeekAPI
+from .local import ollama
+from .local.ollama import Ollama
 
-# Web UI (browser-automation) providers
-try:
-    from . import webui  # noqa: F401
-    from .webui import chatgpt, deepseek, grok, perplexity  # noqa: F401
-    from .webui import ChatGPT, DeepSeek, Perplexity  # noqa: F401
+for _name in ("chatgpt", "deepseek", "grok", "perplexity"):
+    _module = getattr(webui, _name)
+    sys.modules[f"{__name__}.{_name}"] = _module
+    _implementation = f"{_module.__name__}.{_name}"
+    if _implementation in sys.modules:
+        sys.modules[f"{__name__}.{_name}.{_name}"] = sys.modules[_implementation]
 
-    _webui_exports = ["webui", "chatgpt", "deepseek", "grok", "perplexity", "ChatGPT", "DeepSeek", "Perplexity"]
-except ImportError as e:
-    print(f"Warning: Could not import web UI providers: {e}", file=sys.stderr)
-    _webui_exports = []
-
-# API-key providers (no Node.js required)
-try:
-    from . import api  # noqa: F401
-    from .api import deepseek  # noqa: F401
-    from .api.deepseek import DeepSeekAPI  # noqa: F401
-
-    _api_exports = ["api", "deepseek", "DeepSeekAPI"]
-except ImportError as e:
-    print(f"Warning: Could not import api providers: {e}", file=sys.stderr)
-    _api_exports = []
-
-# Local inference providers (no Node.js required)
-try:
-    from . import local  # noqa: F401
-    from .local import ollama  # noqa: F401
-    from .local.ollama import Ollama  # noqa: F401
-
-    _local_exports = ["local", "ollama", "Ollama"]
-except ImportError as e:
-    print(f"Warning: Could not import local providers: {e}", file=sys.stderr)
-    _local_exports = []
-
-__all__ = _webui_exports + _api_exports + _local_exports
+__all__ = [
+    "webui", "api", "local", "chatgpt", "deepseek", "grok", "perplexity",
+    "ChatGPT", "DeepSeek", "Perplexity", "DeepSeekAPI", "ollama", "Ollama",
+]

@@ -10,6 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 from datetime import datetime
+from textgenhub import _ensure_node_deps
 from textgenhub.utils.browser_utils import ensure_chrome_running
 ## Removed obsolete chatgpt_extension_cli imports
 
@@ -242,6 +243,7 @@ def run_provider_old(
         if close:
             cmd.append("--close")
 
+    _ensure_node_deps()
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=root, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise Exception(f"{provider.capitalize()} method failed:\n{result.stderr}")
@@ -407,6 +409,7 @@ def main():
                 cmd = ["node", str(script)]
                 if hasattr(args, 'index') and args.index is not None:
                     cmd.extend(["--index", str(args.index)])
+                _ensure_node_deps()
                 result = subprocess.run(cmd, text=True, cwd=root, encoding="utf-8", errors="replace")
                 sys.exit(result.returncode)
 
