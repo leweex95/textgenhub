@@ -10,7 +10,7 @@ describe('ChatGPT response scraping', function () {
 
   before(async function () {
     ({ scrapeResponse } = await import('../src/textgenhub/webui/chatgpt/lib/index.js'));
-    browser = await puppeteer.launch({ headless: true });
+    browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
     page = await browser.newPage();
   });
 

@@ -1,3 +1,4 @@
+import BrowserManager from '../../core/browser-manager.cjs';
 /**
  * Grok Provider - Browser automation for Grok web interface
  * Uses Puppeteer to interact with Grok when API access is not available
@@ -28,8 +29,8 @@ import BaseLLMProvider from '../../core/base-provider.js';class GrokProvider ext
     try {
       if (this.browserManager && this.browserManager.page) {
         const html = await this.browserManager.page.content();
-        const fs = require('fs');
-        const path = require('path');
+
+
         const artifactDir = path.join(process.cwd(), 'logs');
         if (!fs.existsSync(artifactDir)) fs.mkdirSync(artifactDir, { recursive: true });
         const htmlPath = path.join(artifactDir, `grok_manual_${reason}_${Date.now()}.html`);

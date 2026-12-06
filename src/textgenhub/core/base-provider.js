@@ -1,3 +1,5 @@
+import path from 'node:path';
+import fs from 'node:fs';
 // /**
 //  * Base LLM Provider - Abstract class for all LLM provider implementations
 //  * Defines the interface that all providers must implement
@@ -16,6 +18,18 @@ class BaseLLMProvider {
     this.logger = config.logger || console;
   }
 
+
+  async chat(prompt, options = {}) {
+    if (!this.isInitialized) {
+      Object.assign(this.config, options);
+      await this.initialize();
+    }
+    try {
+      return await this.generateContent(prompt, options);
+    } finally {
+      await this.cleanup();
+    }
+  }
 
   async initialize() {
     throw new Error(`initialize() must be implemented by ${this.name}`);
@@ -60,8 +74,8 @@ class BaseLLMProvider {
     try {
       if (this.browserManager && this.browserManager.page) {
         const html = await this.browserManager.page.content();
-        const fs = require('fs');
-        const path = require('path');
+
+
         const artifactDir = path.join(process.cwd(), 'artifacts');
         if (!fs.existsSync(artifactDir)) fs.mkdirSync(artifactDir);
         htmlPath = path.join(artifactDir, `${this.name}_last_error_${Date.now()}.html`);

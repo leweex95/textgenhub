@@ -1,3 +1,5 @@
+import BrowserManager from '../../core/browser-manager.cjs';
+import fs from 'node:fs';
 /**
  * DeepSeek Provider - Browser automation for DeepSeek Chat web interface
  * Uses Puppeteer to interact with DeepSeek Chat when API access is not available
@@ -15,8 +17,8 @@ import BaseLLMProvider from '../../core/base-provider.js';class DeepSeekProvider
     try {
       if (this.browserManager && this.browserManager.page) {
         const html = await this.browserManager.page.content();
-        const fs = require('fs');
-        const path = require('path');
+
+
         const artifactDir = path.join(process.cwd(), 'logs');
         if (!fs.existsSync(artifactDir)) fs.mkdirSync(artifactDir, { recursive: true });
         const htmlPath = path.join(artifactDir, `deepseek_manual_${reason}_${Date.now()}.html`);

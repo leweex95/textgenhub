@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
+import readline from 'node:readline';
 import GrokProvider from './grok.js';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
@@ -30,7 +31,6 @@ import { hideBin } from 'yargs/helpers';
 
     if (argv.continuous) {
       // Continuous mode: read prompts from stdin
-      const readline = require('readline');
       const rl = readline.createInterface({
         input: process.stdin,
         output: process.stdout,

@@ -1,0 +1,25 @@
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+
+describe('release package', function () {
+    it('loads all public Node exports', function () {
+        const exports = require('..');
+        for (const name of ['ChatGPT', 'DeepSeek', 'Perplexity', 'Grok', 'BaseProvider', 'BrowserManager']) {
+            assert.equal(typeof exports[name], 'function', name);
+        }
+        for (const name of ['ChatGPT', 'DeepSeek', 'Perplexity', 'Grok']) {
+            assert.equal(typeof new exports[name]().chat, 'function', name);
+        }
+    });
+    it('packs the browser entrypoints and nested modules', function () {
+        const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+        const [pack] = JSON.parse(execFileSync(npm, ['pack', '--dry-run', '--json'], {
+            encoding: 'utf8', shell: process.platform === 'win32'
+        }));
+        const files = new Set(pack.files.map(file => file.path));
+        for (const name of ['index.js', 'src/textgenhub/package.json', 'src/textgenhub/core/browser-manager.cjs',
+            'src/textgenhub/webui/chatgpt/chatgpt_cli.js', 'src/textgenhub/webui/chatgpt/lib/index.js',
+            'src/textgenhub/webui/deepseek/deepseek.js', 'src/textgenhub/webui/grok/grok.js',
+            'src/textgenhub/webui/perplexity/perplexity.js']) assert(files.has(name), name);
+    });
+});
