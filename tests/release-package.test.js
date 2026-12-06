@@ -23,3 +23,24 @@ describe('release package', function () {
             'src/textgenhub/webui/perplexity/perplexity.js']) assert(files.has(name), name);
     });
 });
+
+
+describe('Grok origin validation', function () {
+    it('rejects spoofed URLs and accepts the configured origin', async function () {
+        const { Grok } = require('..');
+        const provider = new Grok({ logger: { debug() {}, error() {} } });
+        provider.isInitialized = true;
+        let currentUrl;
+        provider.browserManager = {
+            isHealthy: async () => true,
+            getCurrentUrl: async () => currentUrl,
+            waitForElement: async () => true,
+        };
+        for (const url of ['https://grok.com.attacker.invalid/', 'https://attacker.invalid/grok.com', 'https://chatgpt.com/', 'http://grok.com/']) {
+            currentUrl = url;
+            assert.equal(await provider.isHealthy(), false, url);
+        }
+        currentUrl = 'https://grok.com/';
+        assert.equal(await provider.isHealthy(), true);
+    });
+});

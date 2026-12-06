@@ -158,7 +158,7 @@ import BaseLLMProvider from '../../core/base-provider.js';class GrokProvider ext
 
       const currentUrl = await this.browserManager.getCurrentUrl();
       if (this.config.debug) this.logger.debug('Current URL before navigation check', { currentUrl });
-      if (!currentUrl.includes('grok.com')) {
+      if (new URL(currentUrl).origin !== new URL(this.urls.chat).origin) {
         if (this.config.debug) this.logger.debug('Navigating to chat URL', { url: this.urls.chat });
         await this.browserManager.navigateToUrl(this.urls.chat);
       }
@@ -1189,7 +1189,7 @@ import BaseLLMProvider from '../../core/base-provider.js';class GrokProvider ext
   }
 
   /**
-   * Check if ChatGPT is healthy and responsive
+   * Check if Grok is healthy and responsive
    */
   async isHealthy() {
     try {
@@ -1206,8 +1206,8 @@ import BaseLLMProvider from '../../core/base-provider.js';class GrokProvider ext
 
       // Check if we can access the chat interface
       const currentUrl = await this.browserManager.getCurrentUrl();
-      if (!currentUrl.includes('chatgpt.com')) {
-        this.logger.debug('Not on ChatGPT page', { currentUrl });
+      if (new URL(currentUrl).origin !== new URL(this.urls.chat).origin) {
+        this.logger.debug('Not on configured Grok origin', { currentUrl });
         return false;
       }
 
