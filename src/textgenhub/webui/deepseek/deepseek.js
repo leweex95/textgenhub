@@ -346,7 +346,7 @@ import BaseLLMProvider from '../../core/base-provider.js';class DeepSeekProvider
                   tagName: el.tagName,
                   className: el.className,
                 }))
-                .filter((item) => item.text.trim().length > 10)
+                .filter((item) => item.text.trim().length > 0)
           );
 
           this.logger.debug(`Strategy ${strategy.name} results`, {

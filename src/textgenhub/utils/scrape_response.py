@@ -10,6 +10,7 @@ def extract_response_json(stdout: str) -> str:
     Raises ValueError if no valid JSON is found.
     """
     decoder = json.JSONDecoder()
+    provider_error = None
     for index, char in enumerate(stdout):
         if char != "{":
             continue
@@ -22,4 +23,8 @@ def extract_response_json(stdout: str) -> str:
             return re.sub(
                 r"^\s*ChatGPT said:\s*", "", candidate["response"], flags=re.IGNORECASE
             ).strip()
+        if isinstance(candidate, dict) and isinstance(candidate.get("error"), str):
+            provider_error = candidate["error"]
+    if provider_error is not None:
+        raise ValueError(f"Provider returned an error: {provider_error}")
     raise ValueError("No valid JSON response found in Node stdout")

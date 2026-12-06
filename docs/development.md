@@ -93,6 +93,8 @@ Unit tests and packaging run on every PR update. Live integration tests are a se
 
 To test a release candidate, push its exact commit to a dedicated branch such as `integration/pr-56` (`git push origin HEAD:refs/heads/integration/pr-56`). Create or advance that branch only when you want a live run. All six providers are selected for branch-triggered runs. After the workflow is on master, `Live integration tests` also supports manual dispatch with a provider list. Re-run the existing workflow for the same SHA if needed; advance the integration branch after code changes. A successful run only validates that commit, not later changes.
 
+Live prerequisites: set the `DEEPSEEK_API_KEY` repository Actions secret, start Ollama on port 11434 and install the configured model (default `llama3`), and ensure the runner account has the browser provider sessions configured. Grok live tests use non-headless mode, as documented by its provider; a Windows service may require an interactive runner session for this. A missing prerequisite is a failed live check, not a passing or skipped one. Browser error HTML stays on the runner because it may contain private account data; inspect locally rather than uploading it to public CI artifacts.
+
 Only trusted repository writers should push integration branches. Keep the runner restricted to trusted code; a public repository with a persistent self-hosted runner remains a security risk.
 
 - **Nightly regression tests** run against all providers

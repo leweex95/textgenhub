@@ -31,5 +31,10 @@ def test_live_provider(provider):
     if provider is None:
         pytest.skip("Set TEXTGENHUB_LIVE_PROVIDERS to explicitly select live providers")
     options = {"max_tokens": 64} if provider == "deepseek-api" else {}
+    if provider == "grok":
+        # Grok documents that its response DOM requires non-headless mode.
+        options = {"headless": False, "remove_cache": False}
+    elif provider in {"deepseek", "perplexity"}:
+        options = {"remove_cache": False}
     response = PROVIDERS[provider]("What is 5 + 0? Reply with only the digit.", **options)
     assert response.strip() == "5"

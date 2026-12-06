@@ -107,4 +107,4 @@ class SimpleProvider:
         try:
             return extract_response_json(stdout_text)
         except ValueError as e:
-            raise RuntimeError(f"{self.provider_name} script did not produce JSON response") from e
+            raise RuntimeError(f"{self.provider_name} script did not produce JSON response: {e}") from e

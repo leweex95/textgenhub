@@ -223,31 +223,11 @@ import BaseLLMProvider from '../../core/base-provider.js';class GrokProvider ext
           throw new Error('Could not find appropriate input field');
         }
 
-        // Input the prompt using direct assignment or typing based on typingSpeed
+        // Use the focused composer selected above, not a second DOM query.
+        // Keyboard input updates the application's own input state.
         const typingSpeed = options.typingSpeed;
-        if (this.config.debug) this.logger.debug(`${typingSpeed === null || typingSpeed === 0 ? 'Pasting' : 'Typing'} prompt`);
-
-        if (typingSpeed === null || typingSpeed === 0) {
-          // Paste the prompt using direct value assignment for performance
-          await this.browserManager.page.evaluate((prompt) => {
-            const textarea = document.querySelector('textarea');
-            if (textarea) {
-              textarea.value = prompt;
-              textarea.dispatchEvent(new Event('input', { bubbles: true }));
-              return;
-            }
-            const contenteditable = document.querySelector('[contenteditable="true"]');
-            if (contenteditable) {
-              contenteditable.textContent = prompt;
-              contenteditable.dispatchEvent(new Event('input', { bubbles: true }));
-              return;
-            }
-          }, prompt);
-        } else {
-          // Use keyboard typing
-          await this.browserManager.page.keyboard.type(prompt);
-        }
-        if (this.config.debug) this.logger.debug(`Prompt ${typingSpeed === null || typingSpeed === 0 ? 'pasted' : 'typed'} successfully`);
+        await this.browserManager.page.keyboard.type(prompt, { delay: (typingSpeed ?? 0) * 1000 });
+        if (this.config.debug) this.logger.debug('Prompt entered successfully');
 
         // Submit the prompt - try Enter key first
         await this.browserManager.page.keyboard.press('Enter');

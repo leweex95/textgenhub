@@ -34,6 +34,9 @@ def test_ask_success_and_errors():
     with mock_popen(), pytest.raises(ValueError, match="Prompt is required"):
         _make_provider("deepseek").ask(None)
 
+    with mock_popen(b'{"error": "Timeout waiting for response"}'), pytest.raises(RuntimeError, match="Timeout waiting for response"):
+        _make_provider("perplexity").ask("hi")
+
     # 3. Close flag shortcut
     with mock_popen(b""):
         assert _make_provider("chatgpt").ask(None, close=True) == ""

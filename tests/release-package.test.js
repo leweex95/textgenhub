@@ -48,3 +48,20 @@ describe('Grok origin validation', function () {
         assert.equal(await provider.isHealthy(), true);
     });
 });
+
+
+describe('DeepSeek short responses', function () {
+    it('accepts a one-character assistant answer', async function () {
+        const { DeepSeek } = require('..').webui;
+        const provider = new DeepSeek({ logger: { debug() {}, info() {}, warn() {} } });
+        let count = 0;
+        provider.getMessageCount = async () => ++count;
+        provider.waitForTypingComplete = async () => {};
+        provider.browserManager = { page: {
+            $$eval: async (_selector, extract) => extract([
+                { textContent: '5', innerHTML: '5', tagName: 'DIV', className: 'ds-message-content' }
+            ])
+        } };
+        assert.equal(await provider.waitForResponse(), '5');
+    });
+});
