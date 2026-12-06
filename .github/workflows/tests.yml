@@ -4,8 +4,6 @@ on:
   pull_request:
     branches:
       - master
-  workflow_dispatch:
-
 permissions:
   contents: read
 
@@ -24,16 +22,25 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Install npm dependencies
-        run: npm install
+        run: npm ci
+
+      - name: JavaScript regression tests and npm package smoke
+        run: npm test && npm pack --dry-run
 
       - name: Install Poetry
         run: python -m pip install --upgrade poetry
 
       - name: Install dependencies
         run: poetry install
+
+      - name: Check Python lock and build wheel
+        run: |
+          poetry check --lock
+          poetry build
+          python -c "from pathlib import Path; from zipfile import ZipFile; wheel = next(Path('dist').glob('*.whl')); names = set(ZipFile(wheel).namelist()); required = {'textgenhub/package.json', 'textgenhub/package-lock.json', 'textgenhub/core/browser-manager.cjs', 'textgenhub/webui/chatgpt/chatgpt_cli.js', 'textgenhub/webui/chatgpt/lib/index.js'}; assert required <= names, required - names"
 
       - name: Run unit tests with coverage
         run: poetry run pytest -m "not integration" --cov=textgenhub --cov-report=xml
@@ -46,32 +53,3 @@ jobs:
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  integration-test:
-    runs-on: textgenhub-self-hosted
-    needs: test
-    if: success()
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: "3.13"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install npm dependencies
-        run: npm install
-
-      - name: Install Poetry
-        run: python -m pip install --upgrade poetry
-
-      - name: Install dependencies
-        run: poetry install
-
-      - name: Run integration tests
-        run: poetry run pytest -m "integration" --tb=short

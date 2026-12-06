@@ -10,6 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 from datetime import datetime
+from textgenhub import _ensure_node_deps
 from textgenhub.utils.browser_utils import ensure_chrome_running
 ## Removed obsolete chatgpt_extension_cli imports
 
@@ -124,6 +125,10 @@ def categorize_error(error_message: str) -> str:
         return "network"
     elif "json" in error_lower or "parse" in error_lower:
         return "parsing"
+    elif "api key" in error_lower or "authentication failed" in error_lower:
+        return "authentication"
+    elif "rate limit" in error_lower:
+        return "rate_limit"
     else:
         return "unknown"
 
@@ -156,6 +161,11 @@ def get_error_message(error_type: str) -> dict:
             "description": "Failed to parse response data.",
             "recovery": "This might be a temporary issue. Try again or contact support."
         },
+        "rate_limit": {
+            "title": "Rate Limit Exceeded",
+            "description": "The API rate limit was exceeded.",
+            "recovery": "Wait a moment and try again, or check your API plan limits."
+        },
         "unknown": {
             "title": "Unknown Error",
             "description": "An unexpected error occurred.",
@@ -166,7 +176,7 @@ def get_error_message(error_type: str) -> dict:
     return error_messages.get(error_type, error_messages["unknown"])
 
 
-def run_provider_old(
+def run_webui_provider(
     provider: str,
     prompt: str | None,
     headless: bool = True,
@@ -184,9 +194,9 @@ def run_provider_old(
         raise ValueError(f"Unknown provider: {provider}")
 
     root = Path(__file__).parent
-    # Use .js for ES modules
+    # All web UI provider scripts now live under webui/<name>/
     script_name = f"{provider_map[provider]}_cli.js"
-    script = root / provider_map[provider] / script_name
+    script = root / "webui" / provider_map[provider] / script_name
 
     if not script.exists():
         raise FileNotFoundError(f"Script not found: {script}")
@@ -233,6 +243,7 @@ def run_provider_old(
         if close:
             cmd.append("--close")
 
+    _ensure_node_deps()
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=root, encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise Exception(f"{provider.capitalize()} method failed:\n{result.stderr}")
@@ -328,6 +339,27 @@ def main():
     grok_parser.add_argument("--output-format", choices=["json", "html"], default="json", help="Output format (default: json)")
     grok_parser.add_argument("--typing-speed", type=float, default=None, help="Typing speed in seconds per character (default: None for instant paste, > 0 for character-by-character typing)")
 
+    # Ollama subcommand
+    ollama_parser = subparsers.add_parser("ollama", help="Ollama locally-hosted LLM")
+    ollama_parser.add_argument("--prompt", required=True, help="Prompt to send to Ollama")
+    ollama_parser.add_argument("--model", type=str, default=None, help="Ollama model name (default: $OLLAMA_MODEL or llama3)")
+    ollama_parser.add_argument("--host", type=str, default=None, help="Ollama host (default: $OLLAMA_HOST or localhost)")
+    ollama_parser.add_argument("--port", type=int, default=None, help="Ollama port (default: $OLLAMA_PORT or 11434)")
+    ollama_parser.add_argument("--system-prompt", type=str, default=None, help="Optional system prompt")
+    ollama_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds")
+    ollama_parser.add_argument("--output-format", choices=["json", "raw"], default="json", help="Output format")
+
+    # DeepSeek API subcommand
+    deepseek_api_parser = subparsers.add_parser("deepseek-api", help="DeepSeek LLM via official API key")
+    deepseek_api_parser.add_argument("--prompt", required=True, help="Prompt to send to DeepSeek API")
+    deepseek_api_parser.add_argument("--api-key", type=str, default=None, help="DeepSeek API key (default: $DEEPSEEK_API_KEY)")
+    deepseek_api_parser.add_argument("--model", type=str, default=None, help="DeepSeek model (default: $DEEPSEEK_MODEL or deepseek-flash)")
+    deepseek_api_parser.add_argument("--system-prompt", type=str, default=None, help="Optional system prompt")
+    deepseek_api_parser.add_argument("--temperature", type=float, default=None, help="Sampling temperature")
+    deepseek_api_parser.add_argument("--max-tokens", type=int, default=None, help="Max output tokens")
+    deepseek_api_parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds")
+    deepseek_api_parser.add_argument("--output-format", choices=["json", "raw"], default="json", help="Output format")
+
     args = parser.parse_args()
 
     if not args.provider:
@@ -370,13 +402,14 @@ def main():
 
             if args.action == "init":
                 root = Path(__file__).parent
-                script = root / "chatgpt" / "init_session.js"
+                script = root / "webui" / "chatgpt" / "init_session.js"
                 if not script.exists():
                     raise FileNotFoundError(f"Script not found: {script}")
 
                 cmd = ["node", str(script)]
                 if hasattr(args, 'index') and args.index is not None:
                     cmd.extend(["--index", str(args.index)])
+                _ensure_node_deps()
                 result = subprocess.run(cmd, text=True, cwd=root, encoding="utf-8", errors="replace")
                 sys.exit(result.returncode)
 
@@ -416,7 +449,7 @@ def main():
                     sys.exit(1)
 
             # Default to new user-data-persisting browser provider
-            response_text, html_content = run_provider_old(
+            response_text, html_content = run_webui_provider(
                 "chatgpt",
                 actual_prompt,
                 args.headless,
@@ -443,7 +476,7 @@ def main():
 
         elif args.provider == "deepseek":
             print("[DeepSeek] Using headless browser method...", file=sys.stderr)
-            response_text, html_content = run_provider_old("deepseek", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
+            response_text, html_content = run_webui_provider("deepseek", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
 
             if args.output_format == "html":
                 print(html_content)
@@ -453,7 +486,7 @@ def main():
 
         elif args.provider == "perplexity":
             print("[Perplexity] Using headless browser method...", file=sys.stderr)
-            response_text, html_content = run_provider_old("perplexity", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
+            response_text, html_content = run_webui_provider("perplexity", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
 
             if args.output_format == "html":
                 print(html_content)
@@ -463,12 +496,63 @@ def main():
 
         elif args.provider == "grok":
             print("[Grok] Using headless browser method...", file=sys.stderr)
-            response_text, html_content = run_provider_old("grok", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
+            response_text, html_content = run_webui_provider("grok", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
 
             if args.output_format == "html":
                 print(html_content)
             else:
                 result = {"provider": "grok", "method": "headless", "timestamp": timestamp, "prompt": args.prompt, "response": response_text, "html": html_content}
+                print(json.dumps(result, indent=2))
+
+        elif args.provider == "ollama":
+            from textgenhub.local.ollama import ask as ollama_ask
+
+            print("[Ollama] Sending prompt to local Ollama instance...", file=sys.stderr)
+            response_text = ollama_ask(
+                args.prompt,
+                model=args.model,
+                host=args.host,
+                port=args.port,
+                timeout=args.timeout,
+                system_prompt=args.system_prompt,
+            )
+            if args.output_format == "raw":
+                print(response_text)
+            else:
+                result = {
+                    "provider": "ollama",
+                    "method": "api",
+                    "timestamp": timestamp,
+                    "prompt": args.prompt,
+                    "response": response_text,
+                    "html": "",
+                }
+                print(json.dumps(result, indent=2))
+
+        elif args.provider == "deepseek-api":
+            from textgenhub.api.deepseek import ask as deepseek_api_ask
+
+            print("[DeepSeek API] Sending prompt via DeepSeek API...", file=sys.stderr)
+            response_text = deepseek_api_ask(
+                args.prompt,
+                api_key=args.api_key,
+                model=args.model,
+                timeout=args.timeout,
+                system_prompt=args.system_prompt,
+                temperature=args.temperature,
+                max_tokens=args.max_tokens,
+            )
+            if args.output_format == "raw":
+                print(response_text)
+            else:
+                result = {
+                    "provider": "deepseek-api",
+                    "method": "api",
+                    "timestamp": timestamp,
+                    "prompt": args.prompt,
+                    "response": response_text,
+                    "html": "",
+                }
                 print(json.dumps(result, indent=2))
 
     except Exception as e:

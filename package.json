@@ -1,6 +1,6 @@
 {
     "name": "textgenhub",
-    "version": "1.2.3",
+    "version": "2.0.2",
     "description": "Text generation hub supporting multiple LLM providers",
     "main": "index.js",
     "scripts": {
@@ -25,16 +25,14 @@
     "files": [
         "CHANGELOG.md",
         "index.js",
-        "src/textgenhub/chatgpt/**/*.js",
-        "src/textgenhub/claude/*.js",
-        "src/textgenhub/core/*.js",
-        "src/textgenhub/deepseek/*.js",
-        "src/textgenhub/gemini/*.js",
-        "src/textgenhub/grok/*.js",
-        "src/textgenhub/perplexity/*.js",
-        "src/textgenhub/utils/*.js"
+        "src/textgenhub/package.json",
+        "src/textgenhub/**/*.js",
+        "src/textgenhub/**/*.cjs"
     ],
     "devDependencies": {
         "mocha": "^12.0.3"
+    },
+    "engines": {
+        "node": ">=22.12.0"
     }
 }
