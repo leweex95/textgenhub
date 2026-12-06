@@ -89,6 +89,12 @@ poetry run pre-commit install
 
 ## CI
 
+Unit tests and packaging run on every PR update. Live integration tests are a separate workflow on the self-hosted Windows runner and are not triggered by ordinary PR events.
+
+To test a release candidate, push its exact commit to a dedicated branch such as `integration/pr-56` (`git push origin HEAD:refs/heads/integration/pr-56`). Create or advance that branch only when you want a live run. All six providers are selected for branch-triggered runs. After the workflow is on master, `Live integration tests` also supports manual dispatch with a provider list. Re-run the existing workflow for the same SHA if needed; advance the integration branch after code changes. A successful run only validates that commit, not later changes.
+
+Only trusted repository writers should push integration branches. Keep the runner restricted to trusted code; a public repository with a persistent self-hosted runner remains a security risk.
+
 - **Nightly regression tests** run against all providers
 - **Codecov** tracks Python test coverage
 - GitHub Actions workflows in `.github/workflows/`
