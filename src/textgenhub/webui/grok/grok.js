@@ -18,6 +18,7 @@ import BrowserManager from '../../core/browser-manager.cjs';
 'use strict';
 
 import path from 'path';
+import { homedir } from 'node:os';
 import fs from 'fs';
 import BaseLLMProvider from '../../core/base-provider.js';class GrokProvider extends BaseLLMProvider {
 
@@ -88,7 +89,9 @@ import BaseLLMProvider from '../../core/base-provider.js';class GrokProvider ext
     this.config.timeout = config.timeout || 60000;
     this.config.sessionTimeout = config.sessionTimeout || 3600000;
     this.config.userDataDir =
-      this.config.userDataDir || path.join(process.env.USERPROFILE, 'AppData', 'Local', 'Google', 'Chrome', 'User Data', 'Default');
+      this.config.userDataDir || (process.platform === 'win32'
+        ? path.join(homedir(), 'AppData', 'Local', 'Google', 'Chrome', 'User Data', 'Default')
+        : path.join(homedir(), '.config', 'textgenhub', 'grok-profile'));
   }
 
   /**
