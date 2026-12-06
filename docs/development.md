@@ -89,7 +89,7 @@ poetry run pre-commit install
 
 ## CI
 
-Unit tests and packaging run on every PR update. Live integration tests are a separate workflow on the self-hosted Windows runner and are not triggered by ordinary PR events.
+Unit tests and packaging run on every PR update. Live integration tests are a separate workflow on the repository-scoped runner using the standard `self-hosted` and `Windows` labels (no custom label required), and are not triggered by ordinary PR events. A new explicit run supersedes any previous queued or running integration request.
 
 To test a release candidate, push its exact commit to a dedicated branch such as `integration/pr-56` (`git push origin HEAD:refs/heads/integration/pr-56`). Create or advance that branch only when you want a live run. All six providers are selected for branch-triggered runs. After the workflow is on master, `Live integration tests` also supports manual dispatch with a provider list. Re-run the existing workflow for the same SHA if needed; advance the integration branch after code changes. A successful run only validates that commit, not later changes.
 

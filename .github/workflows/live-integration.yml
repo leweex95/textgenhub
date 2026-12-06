@@ -15,16 +15,25 @@ on:
 permissions:
   contents: read
 
-# One live suite at a time: browser sessions are shared on the Windows runner.
+# One live suite at a time; a new explicit request supersedes stale queued/running requests.
 concurrency:
   group: textgenhub-live-integration
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   integration-test:
-    runs-on: textgenhub-self-hosted
+    runs-on: [self-hosted, Windows]
     timeout-minutes: 45
     steps:
+      - name: Verify runner assignment
+        shell: pwsh
+        env:
+          RUNNER_NAME_ACTUAL: ${{ runner.name }}
+          RUNNER_OS_ACTUAL: ${{ runner.os }}
+          RUNNER_ARCH_ACTUAL: ${{ runner.arch }}
+        run: |
+          Write-Host "Runner: $env:RUNNER_NAME_ACTUAL ($env:RUNNER_OS_ACTUAL/$env:RUNNER_ARCH_ACTUAL)"
+          Write-Host "Candidate: $env:GITHUB_SHA"
       - name: Checkout exact candidate
         uses: actions/checkout@v4
         with:
