@@ -42,3 +42,11 @@ def test_class_chat_delegates():
     with patch("textgenhub.api.deepseek.deepseek.ask", return_value="r") as m:
         assert DeepSeekAPI(api_key="k").chat("hi") == "r"
         assert m.call_args.kwargs["prompt"] == "hi"
+
+
+def test_official_endpoint_and_current_default_model():
+    with patch.dict(os.environ, {}, clear=True), mock_post() as post:
+        ask("hi", api_key="test-key")
+        assert post.call_args.args[0] == "https://api.deepseek.com/v1/chat/completions"
+        assert post.call_args.kwargs["json"]["model"] == "deepseek-flash"
+        assert post.call_args.kwargs["json"]["thinking"] == {"type": "disabled"}

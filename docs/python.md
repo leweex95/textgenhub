@@ -120,7 +120,7 @@ response = deepseek.ask("Explain neural nets")
 
 # Class-based
 client = DeepSeekAPI(
-    model="deepseek-reasoner",
+    model="deepseek-v4-pro",
     system_prompt="You are a math tutor.",
 )
 response = client.chat("Solve: x^2 + 3x + 2 = 0", temperature=0.3, max_tokens=500)
@@ -133,9 +133,9 @@ response = deepseek.ask("hi", base_url="https://your-proxy/v1")
 
 | Model | Best for |
 |---|---|
-| `deepseek-chat` | General tasks (default) |
+| `deepseek-flash` | General tasks (default) |
 | `deepseek-coder` | Code generation & debugging |
-| `deepseek-reasoner` | Math, logic, reasoning |
+| `deepseek-v4-pro` | Math, logic, reasoning |
 
 ## Node.js Providers
 

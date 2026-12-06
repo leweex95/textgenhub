@@ -24,10 +24,10 @@ def ask(
             "Set DEEPSEEK_API_KEY env var or pass api_key= parameter."
         )
 
-    model = model or os.environ.get("DEEPSEEK_MODEL", "deepseek-chat") 
-    base_url = base_url or os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.ai/v1")
+    model = model or os.environ.get("DEEPSEEK_MODEL", "deepseek-flash") 
+    base_url = base_url or os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
 
-    url = f"{base_url}/chat/completions"
+    url = f"{base_url.rstrip('/')}/chat/completions"
 
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -40,6 +40,8 @@ def ask(
     messages.append({"role": "user", "content": prompt})
 
     body = {"model": model, "messages": messages}
+    if model in {"deepseek-flash", "deepseek-v4-pro"}:
+        body["thinking"] = {"type": "disabled"}
     if temperature is not None:
         body["temperature"] = temperature
     if max_tokens is not None:
@@ -56,7 +58,7 @@ def ask(
     if status_code == 429:
         raise RuntimeError("DeepSeek API rate limit exceeded. Try again later.")
     if status_code != 200:
-        raise RuntimeError(f"DeepSeek API error {status_code}: {response.text}")
+        raise RuntimeError(f"DeepSeek API error {status_code}")
     
     return response.json()["choices"][0]["message"]["content"]
 
@@ -72,8 +74,8 @@ class DeepSeekAPI:
         system_prompt: str | None = None,
     ):
         self.api_key = api_key or os.environ.get("DEEPSEEK_API_KEY")
-        self.model = model or os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
-        self.base_url = base_url or os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.ai/v1")
+        self.model = model or os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
+        self.base_url = base_url or os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
         self.system_prompt = system_prompt
 
     def chat(
@@ -100,7 +102,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="DeepSeek API provider CLI")
     parser.add_argument("--prompt", required=True, help="Prompt to send")
     parser.add_argument("--api_key", default=None, help="API key (default: $DEEPSEEK_API_KEY)")
-    parser.add_argument("--model", default=None, help="Model name (default: $DEEPSEEK_MODEL or deepseek-chat)")
+    parser.add_argument("--model", default=None, help="Model name (default: $DEEPSEEK_MODEL or deepseek-flash)")
     parser.add_argument("--system-prompt", default=None, help="Optional system prompt")
     parser.add_argument("--temperature", type=float, default=None, help="Temperature for response generation")
     parser.add_argument("--max-tokens", type=int, default=None, help="Max output tokens")

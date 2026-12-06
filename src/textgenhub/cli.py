@@ -353,7 +353,7 @@ def main():
     deepseek_api_parser = subparsers.add_parser("deepseek-api", help="DeepSeek LLM via official API key")
     deepseek_api_parser.add_argument("--prompt", required=True, help="Prompt to send to DeepSeek API")
     deepseek_api_parser.add_argument("--api-key", type=str, default=None, help="DeepSeek API key (default: $DEEPSEEK_API_KEY)")
-    deepseek_api_parser.add_argument("--model", type=str, default=None, help="DeepSeek model (default: $DEEPSEEK_MODEL or deepseek-chat)")
+    deepseek_api_parser.add_argument("--model", type=str, default=None, help="DeepSeek model (default: $DEEPSEEK_MODEL or deepseek-flash)")
     deepseek_api_parser.add_argument("--system-prompt", type=str, default=None, help="Optional system prompt")
     deepseek_api_parser.add_argument("--temperature", type=float, default=None, help="Sampling temperature")
     deepseek_api_parser.add_argument("--max-tokens", type=int, default=None, help="Max output tokens")
