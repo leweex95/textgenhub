@@ -35,7 +35,7 @@ import { hideBin } from 'yargs/helpers';
       console.log(JSON.stringify({
         response,
         html
-      }, null, 2));
+      }));
     }
 
     await provider.cleanup();

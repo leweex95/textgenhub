@@ -1,4 +1,4 @@
-[![Nightly regression tests](https://github.com/leweex95/textgenhub/actions/workflows/nightly-regression-test.yml/badge.svg)](https://github.com/leweex95/textgenhub/actions/workflows/nightly-regression-test.yml) ![Python Version](https://img.shields.io/badge/python-3.11%2B-blue) ![License](https://img.shields.io/github/license/leweex95/textgenhub) [![codecov](https://codecov.io/gh/leweex95/textgenhub/branch/master/graph/badge.svg)](https://codecov.io/gh/leweex95/textgenhub)
+[![Nightly regression tests](https://github.com/leweex95/textgenhub/actions/workflows/nightly-regression-test.yml/badge.svg)](https://github.com/leweex95/textgenhub/actions/workflows/nightly-regression-test.yml) ![Python Version](https://img.shields.io/badge/python-3.13%2B-blue) ![License](https://img.shields.io/github/license/leweex95/textgenhub) [![codecov](https://codecov.io/gh/leweex95/textgenhub/branch/master/graph/badge.svg)](https://codecov.io/gh/leweex95/textgenhub)
 
 # TextGenHub
 
@@ -16,6 +16,8 @@ A text generation hub for connecting to various LLMs — web-based browsers, loc
 | [DeepSeek API](docs/python.md#deepseek-api) | Cloud REST | DeepSeek key | No |
 
 ## Quick Start
+
+Python 3.13+ is required. Browser providers and the Node.js API require Node.js 22.12+ (Node.js 24 LTS recommended). DeepSeek API and Ollama do not require Node.js.
 
 ```powershell
 # 1. Install everything (Python deps, Node deps, optionally Ollama + dev tools)

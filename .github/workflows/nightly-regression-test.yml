@@ -68,10 +68,10 @@ jobs:
         env:
           CHATGPT_HEADLESS: 'false'
         run: |
-          $headlessArg = if ([System.Environment]::GetEnvironmentVariable('CHATGPT_HEADLESS') -eq 'false') { "--headless false" } else { "" }
+
           $output = node ./src/textgenhub/webui/chatgpt/chatgpt_cli.js --prompt "What is 5 + 0? Respond with only the number, no other text." --debug 2>&1
           $output | Out-File -FilePath artifacts/chatgpt_cli_raw_output.txt
-          $jsonLine = $output | Select-String '{' | Select-Object -Last 1
+          $jsonLine = $output | Select-String '^\{"response":' | Select-Object -Last 1
           $exitCode = 0
           if (-not $jsonLine) {
             Write-Error "ChatGPT regression test failed: No JSON output from CLI script. Raw output: $output"
@@ -84,7 +84,7 @@ jobs:
                 Write-Output "HTML artifact saved at: $($result.artifactPath)"
               }
               $exitCode = 1
-            } elseif (-not $result -or -not $result.response) {
+            } elseif (-not $result -or -not $result.response -or $result.response.Trim() -ne '5') {
               Write-Error "ChatGPT regression test failed: Output JSON missing or null 'response' field. Raw output: $output"
               $exitCode = 1
             } else {
@@ -162,7 +162,7 @@ jobs:
             throw "DeepSeek regression test failed: No output from CLI script."
           }
           $result = $jsonOutput | ConvertFrom-Json
-          $expected_answer = "20"
+          $expected_answer = "5"
 
           # Check if error occurred and HTML artifact was saved
           if ($result.error) {
@@ -255,7 +255,7 @@ jobs:
             throw "Perplexity regression test failed: No output from CLI script."
           }
           $result = $jsonOutput | ConvertFrom-Json
-          $expected_answer = "4"
+          $expected_answer = "5"
 
           # Check if error occurred and HTML artifact was saved
           if ($result.error) {
@@ -341,10 +341,10 @@ jobs:
         env:
           GROK_HEADLESS: 'false'
         run: |
-          $headlessArg = if ([System.Environment]::GetEnvironmentVariable('GROK_HEADLESS') -eq 'false') { "--headless false" } else { "" }
+          $headlessArg = if ([System.Environment]::GetEnvironmentVariable('GROK_HEADLESS') -eq 'false') { @('--headless', 'false') } else { @('--headless', 'true') }
           $job = Start-Job -ScriptBlock {
             param($headlessArg)
-            $allOutput = node ./src/textgenhub/webui/grok/grok_cli.js --prompt "What is 5 + 0? Answer with only the number, no text, no explanation, just the single number." $headlessArg --debug 2>&1
+            $allOutput = node ./src/textgenhub/webui/grok/grok_cli.js --prompt "What is 5 + 0? Answer with only the number, no text, no explanation, just the single number." @headlessArg --debug 2>&1
             return $allOutput
           } -ArgumentList $headlessArg
 
@@ -366,7 +366,7 @@ jobs:
             throw "Grok regression test failed: No output from CLI script."
           }
           $result = $jsonOutput | ConvertFrom-Json
-          $expected_answer = "4"
+          $expected_answer = "5"
 
           # Check if error occurred and HTML artifact was saved
           if ($result.error) {
