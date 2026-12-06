@@ -6,7 +6,6 @@ import shutil
 
 def _ensure_node_deps():
     root = Path(__file__).parent
-    node_modules = root / "node_modules"
 
     # Install Node deps for core src/textgenhub
     if not any((parent / "node_modules" / "puppeteer" / "package.json").is_file() for parent in (root, *root.parents)):
@@ -22,21 +21,7 @@ def _ensure_node_deps():
             raise
 
 
-# Preserve v1.x provider imports while exposing the explicit v2 namespaces.
+# v2 public entry points are provider namespaces, not flat aliases.
 from . import webui, api, local
-from .webui import chatgpt, deepseek, grok, perplexity, ChatGPT, DeepSeek, Perplexity
-from .api.deepseek import DeepSeekAPI
-from .local import ollama
-from .local.ollama import Ollama
 
-for _name in ("chatgpt", "deepseek", "grok", "perplexity"):
-    _module = getattr(webui, _name)
-    sys.modules[f"{__name__}.{_name}"] = _module
-    _implementation = f"{_module.__name__}.{_name}"
-    if _implementation in sys.modules:
-        sys.modules[f"{__name__}.{_name}.{_name}"] = sys.modules[_implementation]
-
-__all__ = [
-    "webui", "api", "local", "chatgpt", "deepseek", "grok", "perplexity",
-    "ChatGPT", "DeepSeek", "Perplexity", "DeepSeekAPI", "ollama", "Ollama",
-]
+__all__ = ["webui", "api", "local"]

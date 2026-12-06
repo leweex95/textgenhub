@@ -176,7 +176,7 @@ def get_error_message(error_type: str) -> dict:
     return error_messages.get(error_type, error_messages["unknown"])
 
 
-def run_provider_old(
+def run_webui_provider(
     provider: str,
     prompt: str | None,
     headless: bool = True,
@@ -449,7 +449,7 @@ def main():
                     sys.exit(1)
 
             # Default to new user-data-persisting browser provider
-            response_text, html_content = run_provider_old(
+            response_text, html_content = run_webui_provider(
                 "chatgpt",
                 actual_prompt,
                 args.headless,
@@ -476,7 +476,7 @@ def main():
 
         elif args.provider == "deepseek":
             print("[DeepSeek] Using headless browser method...", file=sys.stderr)
-            response_text, html_content = run_provider_old("deepseek", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
+            response_text, html_content = run_webui_provider("deepseek", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
 
             if args.output_format == "html":
                 print(html_content)
@@ -486,7 +486,7 @@ def main():
 
         elif args.provider == "perplexity":
             print("[Perplexity] Using headless browser method...", file=sys.stderr)
-            response_text, html_content = run_provider_old("perplexity", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
+            response_text, html_content = run_webui_provider("perplexity", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
 
             if args.output_format == "html":
                 print(html_content)
@@ -496,7 +496,7 @@ def main():
 
         elif args.provider == "grok":
             print("[Grok] Using headless browser method...", file=sys.stderr)
-            response_text, html_content = run_provider_old("grok", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
+            response_text, html_content = run_webui_provider("grok", args.prompt, args.headless, args.output_format, timeout=120, typing_speed=args.typing_speed)
 
             if args.output_format == "html":
                 print(html_content)

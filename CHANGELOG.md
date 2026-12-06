@@ -2,7 +2,8 @@
 
 ## 2.0.2 (unreleased)
 
-- Add explicit WebUI, DeepSeek API and local Ollama provider namespaces while retaining legacy Python imports.
+- **Breaking:** require explicit `textgenhub.webui`, `textgenhub.api`, and `textgenhub.local` namespaces in Python. Remove flat v1 provider imports, class exports and module aliases; downstream projects must migrate before upgrading.
+- **Breaking:** Node.js browser providers are exported under `webui`, and shared infrastructure under `core`. Flat v1 exports are removed.
 - Install Node dependencies only when browser automation is invoked.
 - Keep master dependency security updates; remove the unrelated graphifyy runtime dependency.
 - Repair npm package exports and add release packaging checks.

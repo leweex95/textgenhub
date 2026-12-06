@@ -1,19 +1,23 @@
 import importlib
 from unittest.mock import patch
 
+import pytest
 import textgenhub
 
 
-def test_legacy_and_v2_imports_are_identical():
+def test_v2_requires_explicit_provider_namespaces():
+    assert set(textgenhub.__all__) == {"webui", "api", "local"}
     for name in ("chatgpt", "deepseek", "grok", "perplexity"):
-        legacy = importlib.import_module(f"textgenhub.{name}")
-        current = importlib.import_module(f"textgenhub.webui.{name}")
-        assert legacy is current
-        assert getattr(textgenhub, name) is current
-        assert importlib.import_module(f"textgenhub.{name}.{name}") is importlib.import_module(
-            f"textgenhub.webui.{name}.{name}"
-        )
-    assert textgenhub.deepseek is not textgenhub.api.deepseek
+        module = importlib.import_module(f"textgenhub.webui.{name}")
+        assert callable(module.ask)
+        assert not hasattr(textgenhub, name)
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module(f"textgenhub.{name}")
+    assert textgenhub.webui.deepseek is not textgenhub.api.deepseek
+    assert callable(textgenhub.api.deepseek.ask)
+    assert callable(textgenhub.local.ollama.ask)
+    for name in ("ChatGPT", "DeepSeek", "Perplexity", "DeepSeekAPI", "Ollama", "ollama"):
+        assert not hasattr(textgenhub, name)
 
 
 def test_import_does_not_install_node_dependencies():

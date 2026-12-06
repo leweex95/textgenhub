@@ -4,11 +4,15 @@ const { execFileSync } = require('node:child_process');
 describe('release package', function () {
     it('loads all public Node exports', function () {
         const exports = require('..');
-        for (const name of ['ChatGPT', 'DeepSeek', 'Perplexity', 'Grok', 'BaseProvider', 'BrowserManager']) {
-            assert.equal(typeof exports[name], 'function', name);
-        }
+        assert.deepEqual(Object.keys(exports).sort(), ['core', 'webui']);
         for (const name of ['ChatGPT', 'DeepSeek', 'Perplexity', 'Grok']) {
-            assert.equal(typeof new exports[name]().chat, 'function', name);
+            assert.equal(typeof exports.webui[name], 'function', name);
+            assert.equal(typeof new exports.webui[name]().chat, 'function', name);
+            assert.equal(exports[name], undefined, name);
+        }
+        for (const name of ['BaseProvider', 'BrowserManager']) {
+            assert.equal(typeof exports.core[name], 'function', name);
+            assert.equal(exports[name], undefined, name);
         }
     });
     it('packs the browser entrypoints and nested modules', function () {
@@ -27,7 +31,7 @@ describe('release package', function () {
 
 describe('Grok origin validation', function () {
     it('rejects spoofed URLs and accepts the configured origin', async function () {
-        const { Grok } = require('..');
+        const { Grok } = require('..').webui;
         const provider = new Grok({ logger: { debug() {}, error() {} } });
         provider.isInitialized = true;
         let currentUrl;

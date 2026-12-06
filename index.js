@@ -27,10 +27,14 @@ class ChatGPT {
     }
 }
 module.exports = {
-    ChatGPT,
-    DeepSeek: require('./src/textgenhub/webui/deepseek/deepseek.js').default,
-    Perplexity: require('./src/textgenhub/webui/perplexity/perplexity.js').default,
-    Grok: require('./src/textgenhub/webui/grok/grok.js').default,
-    BaseProvider: require('./src/textgenhub/core/base-provider.js').default,
-    BrowserManager: require('./src/textgenhub/core/browser-manager.cjs')
+    webui: {
+        ChatGPT,
+        DeepSeek: require('./src/textgenhub/webui/deepseek/deepseek.js').default,
+        Perplexity: require('./src/textgenhub/webui/perplexity/perplexity.js').default,
+        Grok: require('./src/textgenhub/webui/grok/grok.js').default
+    },
+    core: {
+        BaseProvider: require('./src/textgenhub/core/base-provider.js').default,
+        BrowserManager: require('./src/textgenhub/core/browser-manager.cjs')
+    }
 };

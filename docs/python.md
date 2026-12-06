@@ -3,7 +3,9 @@
 ## Quick Start
 
 ```python
-from textgenhub import chatgpt, ollama, deepseek
+from textgenhub.webui import chatgpt
+from textgenhub.local import ollama
+from textgenhub.api import deepseek
 
 # Web UI provider (browser automation)
 response = chatgpt.ask("What is Python?", headless=True)
@@ -12,7 +14,7 @@ response = chatgpt.ask("What is Python?", headless=True)
 response = ollama.ask("Explain quantum computing", model="llama3")
 
 # API-key provider (direct REST)
-response = deepseek.ask("Write a Python function", model="deepseek-coder")
+response = deepseek.ask("Write a Python function", model="deepseek-flash")
 ```
 
 ## ChatGPT
@@ -26,7 +28,7 @@ Supports: `chatgpt`, `deepseek`, `perplexity`, `grok`
 All providers share a unified `ask()` interface:
 
 ```python
-from textgenhub import chatgpt, deepseek, perplexity, grok
+from textgenhub.webui import chatgpt, deepseek, perplexity, grok
 
 # Default: instant paste (no typing animation)
 response = chatgpt.ask("What is Python?", headless=True)
@@ -38,7 +40,7 @@ response = chatgpt.ask("What is Python?", typing_speed=0.05)
 ### ChatGPT Sessions
 
 ```python
-from textgenhub import chatgpt
+from textgenhub.webui import chatgpt
 
 # Start a session
 response = chatgpt.ask("What day is it?", headless=True, session=0, close=False)
@@ -67,7 +69,7 @@ chatgpt.close(session=0)
 Install via `.\setup.ps1`.
 
 ```python
-from textgenhub import ollama, Ollama
+from textgenhub.local import ollama, Ollama
 
 # One-liner (uses OLLAMA_MODEL env var or llama3)
 response = ollama.ask("What is Python?")
@@ -108,7 +110,7 @@ models = ollama.list_models()
 Get a key at [platform.deepseek.com](https://platform.deepseek.com).
 
 ```python
-from textgenhub import deepseek, DeepSeekAPI
+from textgenhub.api import deepseek, DeepSeekAPI
 
 # Inline key (one-off)
 response = deepseek.ask("hi", api_key="sk-your-key")
@@ -134,7 +136,6 @@ response = deepseek.ask("hi", base_url="https://your-proxy/v1")
 | Model | Best for |
 |---|---|
 | `deepseek-flash` | General tasks (default) |
-| `deepseek-coder` | Code generation & debugging |
 | `deepseek-v4-pro` | Math, logic, reasoning |
 
 ## Node.js Providers
@@ -142,5 +143,5 @@ response = deepseek.ask("hi", base_url="https://your-proxy/v1")
 ```python
 from textgenhub import webui
 
-# Automatically installs Node dependencies on first import
+# Node dependencies are installed only when a browser provider is invoked.
 ```
