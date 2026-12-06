@@ -27,6 +27,20 @@ Python 3.13+ is required. Browser providers and the Node.js API require Node.js 
 poetry run textgenhub ollama --prompt "Hello, world!"
 ```
 
+## Upgrading from v1.x
+
+v2 is intentionally incompatible with the v1 flat provider imports. Migrate your application before changing its dependency pin.
+
+| v1 Python import | v2 Python import |
+|---|---|
+| `from textgenhub import chatgpt` | `from textgenhub.webui import chatgpt` |
+| `from textgenhub.chatgpt import ask` | `from textgenhub.webui.chatgpt import ask` |
+| `from textgenhub import DeepSeek` | `from textgenhub.webui import DeepSeek` |
+
+DeepSeek's official API is separate: `from textgenhub.api.deepseek import DeepSeekAPI`. Local Ollama is accessed via `from textgenhub.local.ollama import Ollama`.
+
+Node.js callers must use `require('textgenhub').webui` for browser providers and `require('textgenhub').core` for shared infrastructure. No v1 aliases or compatibility shims are provided.
+
 ## Switch Providers
 
 Same CLI, different provider:

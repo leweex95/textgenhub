@@ -28,10 +28,12 @@ When modifying Node.js dependencies, update **both** files.
 
 ## Provider Architecture
 
-Each provider has a Python wrapper that calls a Node.js CLI script:
+Each WebUI provider has a Python wrapper that calls a Node.js CLI script. API and local providers use direct HTTP requests and do not depend on Node.js:
 
 ```
-provider.py ──> node provider_cli.js ──> puppeteer / REST API
+webui/provider.py ──> node provider_cli.js ──> puppeteer
+api/provider.py   ──> REST API
+local/provider.py ──> local inference server
 ```
 
 The base class (`SimpleProvider`) handles subprocess invocation. Path resolution is strict:
@@ -44,9 +46,9 @@ provider = SimpleProvider("chatgpt", "chatgpt_cli.js", script_dir=Path(__file__)
 
 1. Create `src/textgenhub/webui/<name>/` (or `local/` / `api/`)
 2. Add `__init__.py`
-3. Create `<name>.py` with an `ask()` function using `SimpleProvider`
-4. Create `<name>_cli.js` (Node.js script, outputs JSON to stdout)
-5. Export from `src/textgenhub/__init__.py`
+3. Create `<name>.py` with an `ask()` function; use `SimpleProvider` for WebUI providers only
+4. For WebUI providers, create `<name>_cli.js` (Node.js script, outputs JSON to stdout)
+5. Export from the appropriate provider namespace; never add flat root-level provider aliases
 6. Add CLI subparser in `src/textgenhub/cli.py`
 
 ## Testing

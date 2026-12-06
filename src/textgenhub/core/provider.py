@@ -61,7 +61,7 @@ class SimpleProvider:
             if close:
                 cmd.append("--close")
         else:
-            # Legacy providers still accept headless/remove-cache flags
+            # Non-ChatGPT WebUI providers accept headless/remove-cache flags
             if prompt is None:
                 raise ValueError(f"Prompt is required for provider: {self.provider_name}")
 
@@ -80,7 +80,7 @@ class SimpleProvider:
             if typing_speed is not None:
                 cmd.extend(["--typing-speed", str(typing_speed)])
             if debug:
-                # Some legacy CLIs expected a debug value; include the flag and a value
+                # These provider CLIs accept an explicit debug value
                 cmd.append("--debug")
                 cmd.append("true")
 
