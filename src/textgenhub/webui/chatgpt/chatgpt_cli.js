@@ -3,7 +3,7 @@ import { argv } from 'process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, sendPrompt } from './lib/index.js';
+import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, sendPrompt, deleteConversation } from './lib/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -187,6 +187,8 @@ function usage() {
   console.log('  --typing-speed SPEED    Typing speed in seconds per character (default: null for instant paste, > 0 for character-by-character typing)');
   console.log('  --session INDEX         Explicit session index to use (see: poetry run textgenhub sessions list)');
   console.log('  --close, -c             Close browser session after completion (default: keep open)');
+  console.log('  --delete-chat           Send in a fresh disposable chat and delete it afterwards');
+  console.log('  --delete-conversation ID Delete an explicitly identified conversation (no prompt)');
   console.log('');
   console.log('Output Formats:');
   console.log('  Default (no flags): JSON format with connection/response events');
@@ -205,7 +207,7 @@ function usage() {
 
 function parseArgs() {
   const args = process.argv.slice(2);
-  const out = { prompt: null, format: 'json', debug: false, timeout: 120, maxTrials: 10, raw: false, closeBrowser: false, typingSpeed: null, sessionIndex: null };
+  const out = { prompt: null, format: 'json', debug: false, timeout: 120, maxTrials: 10, raw: false, closeBrowser: false, typingSpeed: null, sessionIndex: null, deleteChat: false, deleteConversationId: null };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--help' || a === '-h') {
@@ -261,6 +263,18 @@ function parseArgs() {
       out.closeBrowser = true;
       continue;
     }
+    if (a === '--delete-chat') {
+      out.deleteChat = true;
+      continue;
+    }
+    if (a === '--delete-conversation') {
+      out.deleteConversationId = args[++i];
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(out.deleteConversationId || '')) {
+        console.error('Invalid conversation ID for --delete-conversation');
+        process.exit(2);
+      }
+      continue;
+    }
     if (a === '--session') {
       const parsedIndex = parseInt(args[i + 1], 10);
       if (Number.isNaN(parsedIndex)) {
@@ -280,8 +294,12 @@ function parseArgs() {
 }
 
 (async function main() {
-  const { prompt, format, debug, timeout, maxTrials, raw, closeBrowser, typingSpeed, sessionIndex } = parseArgs();
-  if (!prompt && !closeBrowser) return usage();
+  const { prompt, format, debug, timeout, maxTrials, raw, closeBrowser, typingSpeed, sessionIndex, deleteChat, deleteConversationId } = parseArgs();
+  if ((deleteChat && !prompt) || (deleteConversationId && (prompt || deleteChat))) {
+    console.error('Use --delete-chat with a prompt, or --delete-conversation ID without a prompt');
+    process.exit(2);
+  }
+  if (!prompt && !closeBrowser && !deleteConversationId) return usage();
 
   // Validate format
   if (!['json', 'html'].includes(format)) {
@@ -289,7 +307,8 @@ function parseArgs() {
     process.exit(2);
   }
 
-  let browser, page, browserLaunched = false;
+  let browser, page, browserLaunched = false, disposableStarted = false, deletionAttempted = false;
+  let priorConversationId = null;
   try {
     if (!raw && format === 'json') {
       console.log(JSON.stringify({ event: 'connecting', timestamp: new Date().toISOString() }));
@@ -315,7 +334,7 @@ function parseArgs() {
     try {
       ({ browser, page } = await connectToExistingChrome({ browserURL }));
     } catch (connectError) {
-      if (closeBrowser && !prompt) {
+      if (closeBrowser && !prompt && !deleteConversationId) {
         if (!raw && format === 'json') {
           console.log(JSON.stringify({ event: 'session_already_closed', message: 'No running session found to close', sessionIndex: targetSession }));
         }
@@ -330,7 +349,7 @@ function parseArgs() {
       browserLaunched = true;
     }
 
-    if (closeBrowser && !prompt) {
+    if (closeBrowser && !prompt && !deleteConversationId) {
       await browser.close();
       if (!raw && format === 'json') {
         console.log(JSON.stringify({ event: 'session_closed', message: 'Browser session closed successfully', sessionIndex: targetSession }));
@@ -391,9 +410,34 @@ function parseArgs() {
       process.exit(3);
     }
 
+    priorConversationId = selectedSession.lastConversationId || extractConversationFromUrl(selectedSession.lastConversationUrl || '') || extractConversationFromUrl(page.url());
+    if (deleteConversationId) {
+      await page.goto('https://chatgpt.com/c/' + deleteConversationId, { waitUntil: 'networkidle2' });
+      await deleteConversation(page, deleteConversationId);
+      const updated = loadSessions();
+      const entry = getSessionByIndex(updated, targetSession);
+      if (entry && (entry.lastConversationId === deleteConversationId ||
+          extractConversationFromUrl(entry.lastConversationUrl || '') === deleteConversationId)) {
+        entry.lastConversationId = null;
+        entry.lastConversationUrl = null;
+        saveSessions(updated);
+      }
+      console.log(JSON.stringify({ event: 'chat_deleted', conversationId: deleteConversationId, response: '' }));
+      if (closeBrowser) await browser.close();
+      process.exit(0);
+    }
+    if (deleteChat) {
+      await page.goto('https://chatgpt.com/', { waitUntil: 'networkidle2' });
+      const fresh = new URL(page.url());
+      if (fresh.origin !== 'https://chatgpt.com' || fresh.pathname !== '/') {
+        throw new Error('Could not open a fresh disposable chat');
+      }
+      disposableStarted = true;
+    }
+
     // Restore last conversation if present AND we didn't just launch the browser.
     // If we just launched the browser, we want a fresh start (new chat).
-    if (!browserLaunched && selectedSession.lastConversationUrl && typeof selectedSession.lastConversationUrl === 'string') {
+    if (!deleteChat && !browserLaunched && selectedSession.lastConversationUrl && typeof selectedSession.lastConversationUrl === 'string') {
       try {
         const currentUrl = page.url();
         if (!currentUrl.includes('/c/') || currentUrl !== selectedSession.lastConversationUrl) {
@@ -402,7 +446,7 @@ function parseArgs() {
       } catch {
         // Ignore navigation failures.
       }
-    } else if (browserLaunched) {
+    } else if (!deleteChat && browserLaunched) {
       // If we just launched, ensure we clear any stale conversation state from the session data
       try {
         const updated = loadSessions();
@@ -428,6 +472,16 @@ function parseArgs() {
       }
     }, typingSpeed, maxTrials);
 
+    if (deleteChat) {
+      const id = extractConversationFromUrl(page.url());
+      if (!id || id === priorConversationId) {
+        throw new Error('Disposable conversation ID missing or matches existing conversation; deletion refused');
+      }
+      deletionAttempted = true;
+      await deleteConversation(page, id);
+      if (!raw) console.log(JSON.stringify({ event: 'chat_deleted', conversationId: id }));
+    }
+
     // Persist conversation URL and session usage.
     try {
       const updated = loadSessions();
@@ -441,7 +495,7 @@ function parseArgs() {
         if (closeBrowser) {
           sessionToUpdate.lastConversationUrl = null;
           sessionToUpdate.lastConversationId = null;
-        } else if (conversationId) {
+        } else if (!deleteChat && conversationId) {
           sessionToUpdate.lastConversationUrl = url;
           sessionToUpdate.lastConversationId = conversationId;
         }
@@ -478,6 +532,17 @@ function parseArgs() {
     }
     process.exit(0);
   } catch (error) {
+    // Best-effort cleanup after a failed generation, never retry an ambiguous deletion.
+    if (disposableStarted && !deletionAttempted && page) {
+      const id = extractConversationFromUrl(page.url());
+      if (id && id !== priorConversationId) {
+        try {
+          await deleteConversation(page, id);
+        } catch (cleanupError) {
+          console.error('Disposable chat cleanup failed: ' + cleanupError.message);
+        }
+      }
+    }
     if (!raw && format === 'json') {
       console.error(JSON.stringify({ event: 'error', message: error.message, stack: error.stack }));
     } else if (!raw) {

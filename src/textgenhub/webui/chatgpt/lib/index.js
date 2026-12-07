@@ -1148,3 +1148,67 @@ function cleanResponse(response) {
   // Remove leading/trailing whitespace again
   return cleaned.trim();
 }
+
+/** Delete only the exact conversation currently open, via its history item. */
+export async function deleteConversation(page, conversationId) {
+  const validId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  if (!validId.test(conversationId)) throw new Error('Invalid conversation ID');
+  const current = new URL(page.url());
+  if (!['https://chatgpt.com', 'https://chat.openai.com'].includes(current.origin) ||
+      current.pathname !== '/c/' + conversationId) {
+    throw new Error('Refusing to delete: active conversation does not match target');
+  }
+
+  // Never select an item by title, position, or a global ellipsis button.
+  const link = await page.waitForFunction(id => {
+    const matches = [...document.querySelectorAll('a[href]')].filter(a =>
+      a.origin === location.origin && a.pathname === '/c/' + id &&
+      a.getClientRects().length > 0);
+    return matches.length === 1 ? matches[0] : null;
+  }, { timeout: 10000 }, conversationId);
+  await link.asElement().hover();
+  const options = await page.waitForFunction(id => {
+    const links = [...document.querySelectorAll('a[href]')].filter(a =>
+      a.origin === location.origin && a.pathname === '/c/' + id &&
+      a.getClientRects().length > 0);
+    if (links.length !== 1) return null;
+    const link = links[0];
+    const selector = 'button[data-testid="history-item-options"], button[aria-haspopup="menu"]';
+    for (const row of [link, link.parentElement, link.parentElement?.parentElement]) {
+      if (!row) continue;
+      const other = [...row.querySelectorAll('a[href]')].some(a =>
+        a.pathname.startsWith('/c/') && a.pathname !== link.pathname);
+      if (other) break;
+      const buttons = [...row.querySelectorAll(selector)].filter(b => b.getClientRects().length > 0);
+      if (buttons.length === 1) return buttons[0];
+      if (buttons.length > 1) return null;
+    }
+    return null;
+  }, { timeout: 10000 }, conversationId);
+  await options.asElement().click();
+
+  const deletion = await page.waitForFunction(() => {
+    const items = [...document.querySelectorAll('[role="menuitem"]')].filter(el =>
+      el.getClientRects().length > 0 && /^(delete|delete chat)$/i.test(el.textContent.trim()));
+    return items.length === 1 ? items[0] : null;
+  }, { timeout: 10000 });
+  await deletion.asElement().click();
+
+  const confirm = await page.waitForFunction(() => {
+    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
+      .filter(el => el.getClientRects().length > 0 && /delete/i.test(el.textContent));
+    if (dialogs.length !== 1) return null;
+    const buttons = [...dialogs[0].querySelectorAll('button')].filter(b =>
+      b.getClientRects().length > 0 && /^(delete|delete chat)$/i.test(b.textContent.trim()));
+    return buttons.length === 1 ? buttons[0] : null;
+  }, { timeout: 10000 });
+  if (new URL(page.url()).pathname !== '/c/' + conversationId) {
+    throw new Error('Refusing to confirm deletion: conversation changed');
+  }
+  await confirm.asElement().click();
+  await page.waitForFunction(id =>
+    location.pathname !== '/c/' + id &&
+    ![...document.querySelectorAll('a[href]')].some(a =>
+      a.origin === location.origin && a.pathname === '/c/' + id),
+  { timeout: 15000 }, conversationId);
+}

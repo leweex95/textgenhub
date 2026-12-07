@@ -1,14 +1,18 @@
-from .chatgpt import ask, close
+from .chatgpt import ask, close, delete_chat
 
 
 class ChatGPT:
     """ChatGPT provider class"""
 
-    def chat(self, prompt: str) -> str:
-        return ask(prompt)
+    def chat(self, prompt: str, *, delete_chat: bool = False, session: int | None = None) -> str:
+        return ask(prompt, delete_chat=delete_chat, session=session)
 
     def close(self, session: int | None = None) -> None:
         return close(session)
 
 
-__all__ = ["ask", "ChatGPT"]
+    def delete_chat(self, conversation_id: str, session: int | None = None) -> None:
+        return delete_chat(conversation_id, session)
+
+
+__all__ = ["ask", "close", "delete_chat", "ChatGPT"]
