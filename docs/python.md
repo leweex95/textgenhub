@@ -154,3 +154,5 @@ chatgpt.delete_chat("01234567-89ab-cdef-0123-456789abcdef", session=0)
 ```
 
 `delete_chat=True` starts a fresh chat, deletes it after generation, and keeps the browser open unless `close=True`. The previous conversation is not intentionally deleted. The explicit deletion function requires an exact conversation ID (from its /c/ URL). Deletion failure raises an error; it is not reported as success. Cleanup after generation failure is best effort. This removes the conversation through the provider UI, not a guarantee of immediate server-side erasure. Other providers do not yet support deletion.
+
+Only one CLI operation may use a browser session at a time. If a process is forcibly terminated and leaves a stale `.lock` file, remove the lock only after confirming no TextGenHub process is using that session.

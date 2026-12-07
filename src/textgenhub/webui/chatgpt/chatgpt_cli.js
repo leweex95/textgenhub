@@ -295,7 +295,7 @@ function parseArgs() {
 
 (async function main() {
   const { prompt, format, debug, timeout, maxTrials, raw, closeBrowser, typingSpeed, sessionIndex, deleteChat, deleteConversationId } = parseArgs();
-  if ((deleteChat && !prompt) || (deleteConversationId && (prompt || deleteChat))) {
+  if ((deleteChat && !prompt) || (deleteConversationId && (prompt !== null || deleteChat))) {
     console.error('Use --delete-chat with a prompt, or --delete-conversation ID without a prompt');
     process.exit(2);
   }
@@ -308,7 +308,7 @@ function parseArgs() {
   }
 
   let browser, page, browserLaunched = false, disposableStarted = false, deletionAttempted = false;
-  let priorConversationId = null;
+  const priorConversationIds = new Set();
   try {
     if (!raw && format === 'json') {
       console.log(JSON.stringify({ event: 'connecting', timestamp: new Date().toISOString() }));
@@ -328,6 +328,19 @@ function parseArgs() {
     }
 
     const debugPort = selectedSession.debugPort || 9222;
+    // Serialize all CLI operations against the same browser, including non-deleting requests.
+    // ponytail: fail closed on contention; a killed process may leave a stale lock.
+    const lockPath = getSessionsFilePath() + '.' + debugPort + '.lock';
+    try {
+      const fd = fs.openSync(lockPath, 'wx');
+      fs.closeSync(fd);
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new Error('Browser session is busy or has a stale lock: ' + lockPath);
+      throw error;
+    }
+    process.on('exit', () => {
+      try { fs.unlinkSync(lockPath); } catch { /* best effort */ }
+    });
     const browserURL = `http://127.0.0.1:${debugPort}`;
     const userDataDir = selectedSession.userDataDir || getDefaultUserDataDir();
 
@@ -410,7 +423,9 @@ function parseArgs() {
       process.exit(3);
     }
 
-    priorConversationId = selectedSession.lastConversationId || extractConversationFromUrl(selectedSession.lastConversationUrl || '') || extractConversationFromUrl(page.url());
+    for (const id of [selectedSession.lastConversationId, extractConversationFromUrl(selectedSession.lastConversationUrl || ''), extractConversationFromUrl(page.url())]) {
+      if (id) priorConversationIds.add(id);
+    }
     if (deleteConversationId) {
       await page.goto('https://chatgpt.com/c/' + deleteConversationId, { waitUntil: 'networkidle2' });
       await deleteConversation(page, deleteConversationId);
@@ -432,6 +447,10 @@ function parseArgs() {
       if (fresh.origin !== 'https://chatgpt.com' || fresh.pathname !== '/') {
         throw new Error('Could not open a fresh disposable chat');
       }
+      // Guard against unexpectedly returning to an existing history item.
+      for (const id of await page.evaluate(() => [...document.querySelectorAll('a[href]')]
+        .filter(a => a.origin === location.origin && /^\/c\/[a-f0-9-]+$/i.test(a.pathname))
+        .map(a => a.pathname.slice(3)))) priorConversationIds.add(id);
       disposableStarted = true;
     }
 
@@ -474,7 +493,7 @@ function parseArgs() {
 
     if (deleteChat) {
       const id = extractConversationFromUrl(page.url());
-      if (!id || id === priorConversationId) {
+      if (!id || priorConversationIds.has(id)) {
         throw new Error('Disposable conversation ID missing or matches existing conversation; deletion refused');
       }
       deletionAttempted = true;
@@ -535,7 +554,7 @@ function parseArgs() {
     // Best-effort cleanup after a failed generation, never retry an ambiguous deletion.
     if (disposableStarted && !deletionAttempted && page) {
       const id = extractConversationFromUrl(page.url());
-      if (id && id !== priorConversationId) {
+      if (id && !priorConversationIds.has(id)) {
         try {
           await deleteConversation(page, id);
         } catch (cleanupError) {
