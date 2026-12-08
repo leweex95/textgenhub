@@ -1,0 +1,72 @@
+name: Publish TextGenHub v2.1.0
+
+on:
+  push:
+    branches:
+      - 'release-publish/v2.1.0'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'leweex95/textgenhub' && github.actor == 'leweex95'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: leweex95/textgenhub
+      RELEASE_TAG: v2.1.0
+      RELEASE_TARGET: cd1cda66fe78fa70c0db69738944d5efff7b056f
+    steps:
+      - name: Create exact tag and publish GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          if actual=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha' 2>/dev/null); then
+            test "$actual" = "$RELEASE_TARGET"
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$RELEASE_TARGET" >/dev/null
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')" = "$RELEASE_TARGET"
+          cat > "$RUNNER_TEMP/textgenhub-release-notes.md" <<'RELEASE_NOTES'
+          ## TextGenHub v2.1.0
+
+          ### ChatGPT chat deletion
+
+          - Opt-in automatic deletion after response extraction in a fresh disposable chat.
+          - Explicit deletion by conversation UUID.
+          - Python, CLI and Node.js support.
+          - Browser reuse with a per-session lock; deletion failures are reported explicitly.
+
+          ```python
+          from textgenhub.webui import chatgpt
+
+          response = chatgpt.ask("Debug prompt", session=0, delete_chat=True)
+          chatgpt.delete_chat(conversation_id="YOUR-CONVERSATION-UUID", session=0)
+          ```
+
+          Install from the GitHub release tag:
+
+          ```bash
+          pip install "textgenhub @ git+https://github.com/leweex95/textgenhub.git@v2.1.0"
+          ```
+
+          ### Verification
+
+          - Final PR unit, JavaScript, dependency synchronization and packaging checks passed.
+          - Live authenticated Windows integration passed: two disposable chats deleted, deletion verified after reload and direct URL access, separate test conversation preserved, browser reused, explicit UUID deletion verified.
+          - Only ChatGPT deletion is supported; other providers were not live-tested for this release. Deletion through the UI is not a guarantee of immediate server-side erasure. Forced process termination may leave a stale session lock.
+
+          [PR #74](https://github.com/leweex95/textgenhub/pull/74) · [Windows live test](https://github.com/leweex95/textgenhub/actions/runs/48107019791) · [Final PR tests](https://github.com/leweex95/textgenhub/actions/runs/48107101887)
+
+          **Full changelog:** https://github.com/leweex95/textgenhub/compare/v2.0.2...v2.1.0
+          RELEASE_NOTES
+          gh release create "$RELEASE_TAG" --verify-tag --title "TextGenHub v2.1.0" --notes-file "$RUNNER_TEMP/textgenhub-release-notes.md" --latest
+          gh release view "$RELEASE_TAG" --json url,tagName,isDraft,isPrerelease
