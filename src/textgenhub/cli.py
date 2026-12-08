@@ -186,6 +186,8 @@ def run_webui_provider(
     session_index: int | None = None,
     close: bool = False,
     max_trials: int = 10,
+    delete_chat: bool = False,
+    delete_conversation: str | None = None,
 ):
     """Run using the headless browser method for any provider"""
     provider_map = {"chatgpt": "chatgpt", "deepseek": "deepseek", "perplexity": "perplexity", "grok": "grok"}
@@ -242,6 +244,10 @@ def run_webui_provider(
             cmd.extend(["--session", str(session_index)])
         if close:
             cmd.append("--close")
+        if delete_chat:
+            cmd.append("--delete-chat")
+        if delete_conversation is not None:
+            cmd.extend(["--delete-conversation", delete_conversation])
 
     _ensure_node_deps()
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=root, encoding="utf-8", errors="replace")
@@ -317,6 +323,10 @@ def main():
     chatgpt_parser.add_argument("--typing-speed", type=float, default=None, help="Typing speed in seconds per character (default: None for instant paste, > 0 for character-by-character typing)")
     chatgpt_parser.add_argument("--session", type=int, help="Explicit session index to use")
     chatgpt_parser.add_argument("--close", action="store_true", help="Close browser session after completion")
+
+    deletion_group = chatgpt_parser.add_mutually_exclusive_group()
+    deletion_group.add_argument("--delete-chat", action="store_true", help="Use and delete a fresh disposable conversation")
+    deletion_group.add_argument("--delete-conversation", metavar="ID", help="Delete an explicit conversation ID without a prompt")
 
     # DeepSeek subcommand
     deepseek_parser = subparsers.add_parser("deepseek", help="DeepSeek Chat")
@@ -417,10 +427,16 @@ def main():
             sys.exit(1)
 
         if args.provider == "chatgpt":
+            if args.delete_chat and not args.prompt:
+                chatgpt_parser.error("--delete-chat requires --prompt")
+            if args.delete_conversation is not None and args.prompt is not None:
+                chatgpt_parser.error("--delete-conversation cannot be combined with --prompt")
             # Use provided prompt or rotating question from JSON
             if args.prompt is not None:
                 actual_prompt = args.prompt
                 print(f"[ChatGPT] Using provided prompt: {actual_prompt[:60]}...", file=sys.stderr)
+            elif args.delete_conversation is not None:
+                actual_prompt = None
             elif args.close:
                 actual_prompt = None
                 print("[ChatGPT] Closing session...", file=sys.stderr)
@@ -459,6 +475,8 @@ def main():
                 session_index=args.session,
                 close=args.close,
                 max_trials=args.max_trials,
+                delete_chat=args.delete_chat,
+                delete_conversation=args.delete_conversation,
             )
             method = "headless"
 

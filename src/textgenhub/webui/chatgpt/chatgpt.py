@@ -15,6 +15,7 @@ def ask(
     session: int | None = None,
     close: bool = False,
     max_trials: int = 10,
+    delete_chat: bool = False,
 ) -> str:
     """
     Send a prompt to ChatGPT and get a response using the new session-based module.
@@ -29,6 +30,7 @@ def ask(
         session (int | None): Specific session index to reuse (when using the session-based CLI)
         close (bool): Close the browser session after the request completes
         max_trials (int): Maximum number of retries on rate limit (default: 10)
+        delete_chat (bool): Use a new disposable chat and delete it after the response.
 
     Returns:
         str: The response from ChatGPT
@@ -44,6 +46,7 @@ def ask(
         session=session,
         close=close,
         max_trials=max_trials,
+        delete_chat=delete_chat,
     )
 
 
@@ -56,3 +59,9 @@ def close(session: int | None = None) -> None:
     """
     provider = SimpleProvider("chatgpt", "chatgpt_cli.js", script_dir=Path(__file__).parent)
     provider.ask(None, session=session, close=True)
+
+
+def delete_chat(conversation_id: str, session: int | None = None) -> None:
+    """Delete the explicitly identified ChatGPT conversation."""
+    provider = SimpleProvider("chatgpt", "chatgpt_cli.js", script_dir=Path(__file__).parent)
+    provider.ask(None, session=session, delete_conversation=conversation_id)

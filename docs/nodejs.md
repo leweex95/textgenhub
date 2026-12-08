@@ -47,3 +47,11 @@ const grok = new Grok();
 grok.chat("What day is it today?", { headless: true })
     .then(response => console.log(response));
 ```
+
+### Disposable ChatGPT chats
+
+```javascript
+const chatgpt = new ChatGPT();
+await chatgpt.chat("Debug prompt", { session: 0, deleteChat: true });
+await chatgpt.deleteChat("01234567-89ab-cdef-0123-456789abcdef", { session: 0 });
+```

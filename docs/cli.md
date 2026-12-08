@@ -103,3 +103,12 @@ poetry run textgenhub chatgpt --prompt "Generate a report" --output-format html
 # Raw text (no metadata)
 poetry run textgenhub chatgpt --prompt "Summarize the crisis" --output-format raw
 ```
+
+### ChatGPT chat deletion
+
+```bash
+poetry run textgenhub chatgpt --session 0 --prompt "Debug prompt" --delete-chat
+poetry run textgenhub chatgpt --session 0 --delete-conversation 01234567-89ab-cdef-0123-456789abcdef
+```
+
+The first command creates and deletes a fresh conversation; the second deletes only the specified conversation. Add `--close` to close the browser afterwards. Failed deletion produces a nonzero exit.

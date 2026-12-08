@@ -53,3 +53,21 @@ def test_provider_cli_flags(name, expected_present, expected_absent):
             assert flag in cmd
         for flag in expected_absent:
             assert flag not in cmd
+
+
+def test_chat_deletion_flags_and_failure():
+    with mock_popen() as m:
+        proc = m.return_value.__enter__.return_value
+        proc.returncode = 0
+        assert _make_provider().ask("debug", delete_chat=True) == "ok"
+        assert "--delete-chat" in m.call_args[0][0]
+    with mock_popen(b'{"response": ""}') as m:
+        m.return_value.__enter__.return_value.returncode = 0
+        _make_provider().ask(None, delete_conversation="01234567-89ab-cdef-0123-456789abcdef")
+        assert "--delete-conversation" in m.call_args[0][0]
+    with mock_popen() as m:
+        m.return_value.__enter__.return_value.returncode = 1
+        with pytest.raises(RuntimeError, match="Chat deletion"):
+            _make_provider().ask("debug", delete_chat=True)
+    with pytest.raises(ValueError, match="only supported"):
+        _make_provider("deepseek").ask("debug", delete_chat=True)

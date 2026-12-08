@@ -26,6 +26,8 @@ class SimpleProvider:
         session: int | None = None,
         close: bool = False,
         max_trials: int = 10,
+        delete_chat: bool = False,
+        delete_conversation: str | None = None,
     ) -> str:
         """
         Send a prompt to the provider and get a response.
@@ -44,6 +46,10 @@ class SimpleProvider:
         Returns:
             str: The response from the provider
         """
+        if (delete_chat or delete_conversation is not None) and self.provider_name != "chatgpt":
+            raise ValueError("Chat deletion is only supported for ChatGPT")
+        if (delete_chat and not prompt) or (delete_conversation is not None and (prompt is not None or delete_chat)):
+            raise ValueError("Use delete_chat with a prompt or delete_conversation without a prompt")
         # Build command differently for the new session-based ChatGPT CLI which
         # no longer accepts --headless or --remove-cache. For that provider,
         # only pass supported flags: --prompt, --timeout and optionally --debug.
@@ -60,6 +66,10 @@ class SimpleProvider:
                 cmd.extend(["--session", str(session)])
             if close:
                 cmd.append("--close")
+            if delete_chat:
+                cmd.append("--delete-chat")
+            if delete_conversation is not None:
+                cmd.extend(["--delete-conversation", delete_conversation])
         else:
             # Non-ChatGPT WebUI providers accept headless/remove-cache flags
             if prompt is None:
@@ -101,7 +111,10 @@ class SimpleProvider:
 
             proc.wait()
 
-        if prompt is None and close:
+        if (delete_chat or delete_conversation is not None) and proc.returncode != 0:
+            raise RuntimeError(f"Chat deletion or generation failed: {stdout_text}")
+
+        if prompt is None and close and delete_conversation is None:
             return ""
 
         try:

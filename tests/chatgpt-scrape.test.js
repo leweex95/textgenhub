@@ -42,3 +42,33 @@ describe('ChatGPT response scraping', function () {
     );
   });
 });
+
+describe('ChatGPT exact conversation deletion', function () {
+  this.timeout(30000);
+  const target = '01234567-89ab-cdef-0123-456789abcdef';
+  const other = 'abcdef01-2345-6789-abcd-ef0123456789';
+  let browser, page, deleteConversation;
+  before(async () => {
+    ({ deleteConversation } = await import('../src/textgenhub/webui/chatgpt/lib/index.js'));
+    browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+    page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on('request', req => req.respond({ status: 200, contentType: 'text/html', body: '<html></html>' }));
+  });
+  after(async () => { if (browser) await browser.close(); });
+  it('deletes only the matching history item and verifies removal', async () => {
+    await page.goto('https://chatgpt.com/c/' + target);
+    await page.setContent(`
+      <div id="hidden-copy" hidden><a href="/c/${target}">Same title</a></div>
+      <div id="target"><a href="/c/${target}">Same title</a><button aria-haspopup="menu" onclick="document.querySelector('#menu').hidden=false">Options</button></div>
+      <div id="other"><a href="/c/${other}">Same title</a><button aria-haspopup="menu" onclick="throw Error('wrong item')">Options</button></div>
+      <div id="menu" role="menu" hidden><button role="menuitem" onclick="document.querySelector('#menu').hidden=true;document.querySelector('#confirm').hidden=false">Delete</button></div>
+      <div id="confirm" role="dialog" hidden>Delete chat?<button onclick="document.querySelector('#target').remove();document.querySelector('#hidden-copy').remove();document.querySelector('#confirm').hidden=true;history.pushState({}, '', '/')">Delete</button></div>
+    `);
+    await assert.rejects(deleteConversation(page, other), /does not match target/);
+    await deleteConversation(page, target);
+    assert.equal(await page.$('#target'), null);
+    assert.ok(await page.$('#other'));
+    assert.equal(new URL(page.url()).pathname, '/');
+  });
+});
