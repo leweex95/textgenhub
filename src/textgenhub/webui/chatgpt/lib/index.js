@@ -1159,32 +1159,70 @@ export async function deleteConversation(page, conversationId) {
     throw new Error('Refusing to delete: active conversation does not match target');
   }
 
-  // Never select an item by title, position, or a global ellipsis button.
-  const link = await page.waitForFunction(id => {
-    const matches = [...document.querySelectorAll('a[href]')].filter(a =>
-      a.origin === location.origin && a.pathname === '/c/' + id &&
-      a.getClientRects().length > 0);
-    return matches.length === 1 ? matches[0] : null;
-  }, { timeout: 10000 }, conversationId);
-  await link.asElement().hover();
-  const options = await page.waitForFunction(id => {
-    const links = [...document.querySelectorAll('a[href]')].filter(a =>
-      a.origin === location.origin && a.pathname === '/c/' + id &&
-      a.getClientRects().length > 0);
-    if (links.length !== 1) return null;
-    const link = links[0];
-    const selector = 'button[data-testid="history-item-options"], button[aria-haspopup="menu"]';
-    for (const row of [link, link.parentElement, link.parentElement?.parentElement]) {
-      if (!row) continue;
-      const other = [...row.querySelectorAll('a[href]')].some(a =>
-        a.pathname.startsWith('/c/') && a.pathname !== link.pathname);
-      if (other) break;
-      const buttons = [...row.querySelectorAll(selector)].filter(b => b.getClientRects().length > 0);
-      if (buttons.length === 1) return buttons[0];
-      if (buttons.length > 1) return null;
+  // A collapsed sidebar or duplicate links (e.g. desktop and mobile layouts)
+  // must not cause us to pick an arbitrary conversation.
+  const sidebarToggle = await page.evaluateHandle(() => {
+    const buttons = [...document.querySelectorAll('button')].filter(b =>
+      b.getClientRects().length > 0 &&
+      /^(open sidebar|show sidebar)$/i.test((b.getAttribute('aria-label') || b.getAttribute('title') || '').trim()));
+    return buttons.length === 1 ? buttons[0] : null;
+  });
+  const toggle = sidebarToggle.asElement();
+  if (toggle) await toggle.click();
+  await sidebarToggle.dispose();
+
+  // Match exact URL, including project conversation URLs, then scope the menu
+  // to the nearest row containing no other conversation ID.
+  const findRow = (id, wantButton) => {
+    const visible = el => el.getClientRects().length > 0 &&
+      getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+    const conversation = a => a.origin === location.origin && a.pathname.match(/\/c\/([a-f0-9-]+)\/?$/i)?.[1];
+    const selector = 'button[data-testid="history-item-options"], button[aria-haspopup="menu"], [role="button"][aria-haspopup="menu"], button[aria-label="Conversation options"], button[aria-label="Chat options"]';
+    const results = new Set();
+    for (const link of document.querySelectorAll('a[href]')) {
+      if (conversation(link) !== id || !visible(link)) continue;
+      for (let row = link, depth = 0; row && depth < 6; row = row.parentElement, depth++) {
+        if ([...row.querySelectorAll('a[href]')].some(a => conversation(a) && conversation(a) !== id)) break;
+        const buttons = [...row.querySelectorAll(selector)].filter(visible);
+        if (row.matches(selector) && visible(row)) buttons.push(row);
+        if (buttons.length > 1) break;
+        if (buttons.length === 1) {
+          results.add(wantButton ? buttons[0] : link);
+          break;
+        }
+      }
     }
-    return null;
-  }, { timeout: 10000 }, conversationId);
+    return results.size === 1 ? [...results][0] : null;
+  };
+  let link;
+  try {
+    link = await page.waitForFunction(findRow, { timeout: 30000 }, conversationId, false);
+  } catch (error) {
+    // Diagnostic output contains counts and attributes only, never titles or other chat IDs.
+    const details = await page.evaluate(id => {
+      const links = [...document.querySelectorAll('a[href]')].filter(a => a.origin === location.origin && a.pathname.match(/\/c\/([a-f0-9-]+)\/?$/i)?.[1] === id);
+      return {
+        matchingLinks: links.length,
+        visibleMatchingLinks: links.filter(a => a.getClientRects().length > 0).length,
+        candidates: links.slice(0, 3).map(a => {
+          const rows = [];
+          for (let row = a, depth = 0; row && depth < 5; row = row.parentElement, depth++) {
+            const buttons = [...row.querySelectorAll('button,[role="button"]')];
+            rows.push({ tag: row.tagName, buttonCount: buttons.length,
+              menuButtons: buttons.filter(b => b.hasAttribute('aria-haspopup') || /options/i.test(b.getAttribute('data-testid') || '')).slice(0, 5).map(b => ({
+                tag: b.tagName, hasPopup: b.getAttribute('aria-haspopup'), testId: b.getAttribute('data-testid') === 'history-item-options' ? 'history-item-options' : null,
+                hasLabel: b.hasAttribute('aria-label'), visible: b.getClientRects().length > 0
+              })) });
+          }
+          return rows;
+        })
+      };
+    }, conversationId);
+    throw new Error('Exact conversation history row not found: ' + JSON.stringify(details), { cause: error });
+  }
+  await link.asElement().hover();
+  const options = await page.waitForFunction(findRow, { timeout: 10000 }, conversationId, true);
+  if (new URL(page.url()).pathname !== '/c/' + conversationId) throw new Error('Refusing to open menu: conversation changed');
   await options.asElement().click();
 
   const deletion = await page.waitForFunction(() => {
@@ -1209,6 +1247,6 @@ export async function deleteConversation(page, conversationId) {
   await page.waitForFunction(id =>
     location.pathname !== '/c/' + id &&
     ![...document.querySelectorAll('a[href]')].some(a =>
-      a.origin === location.origin && a.pathname === '/c/' + id),
-  { timeout: 15000 }, conversationId);
+      a.origin === location.origin && a.pathname.match(/\/c\/([a-f0-9-]+)\/?$/i)?.[1] === id),
+  { timeout: 30000 }, conversationId);
 }
