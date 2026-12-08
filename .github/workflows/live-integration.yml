@@ -53,7 +53,12 @@ jobs:
       - name: Install dependencies
         run: poetry install
 
+      - name: Run real ChatGPT deletion regression
+        if: github.ref_name == 'integration/chatgpt-deletion'
+        run: node tests/live-chatgpt-deletion.mjs
+
       - name: Run integration tests
+        if: github.ref_name != 'integration/chatgpt-deletion'
         env:
           TEXTGENHUB_LIVE_PROVIDERS: ${{ inputs.live_providers || 'chatgpt,deepseek,perplexity,grok,deepseek-api,ollama' }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
