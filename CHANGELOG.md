@@ -1,6 +1,15 @@
 # Changelog
 
-## 2.0.2 (unreleased)
+## 2.1.0 — 2026-12-08
+
+- Add opt-in disposable ChatGPT conversations with automatic deletion after response extraction (`delete_chat=True`, `--delete-chat`, and Node.js `deleteChat: true`).
+- Add explicit deletion by conversation UUID through Python, CLI, and Node.js.
+- Reuse the browser while preserving existing conversation history; prevent concurrent CLI operations in the same session.
+- Report deletion failures explicitly and attempt cleanup after failed generation.
+- Validate automatic and explicit deletion on the authenticated Windows self-hosted runner, including reload, inaccessible deleted conversations, preservation of a separate test conversation, and browser reuse.
+- Chat deletion is currently supported only for ChatGPT.
+
+## 2.0.2
 
 - **Breaking:** require explicit `textgenhub.webui`, `textgenhub.api`, and `textgenhub.local` namespaces in Python. Remove flat v1 provider imports, class exports and module aliases; downstream projects must migrate before upgrading.
 - **Breaking:** Node.js browser providers are exported under `webui`, and shared infrastructure under `core`. Flat v1 exports are removed.
