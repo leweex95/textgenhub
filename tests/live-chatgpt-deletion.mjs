@@ -26,7 +26,7 @@ async function command(...args) {
     });
   } catch (error) {
     // Only the test's own prompt is passed to the subprocess.
-    throw new Error('Deletion CLI failed: ' + (error.stderr || error.message));
+    throw new Error('Deletion CLI failed: ' + (error.stderr || error.message) + '\n' + (error.stdout || '').split(/\r?\n/).filter(line => /"event":"(response_received|chat_deleted|prompt_sent|error)"/.test(line)).join('\n'));
   }
 }
 async function fresh() {

@@ -59,10 +59,11 @@ describe('ChatGPT exact conversation deletion', function () {
   it('deletes only the matching history item and verifies removal', async () => {
     await page.goto('https://chatgpt.com/c/' + target);
     await page.setContent(`
+      <div hidden><a href="/c/${target}">Same title</a></div>
       <div id="target"><a href="/c/${target}">Same title</a><button aria-haspopup="menu" onclick="document.querySelector('#menu').hidden=false">Options</button></div>
       <div id="other"><a href="/c/${other}">Same title</a><button aria-haspopup="menu" onclick="throw Error('wrong item')">Options</button></div>
       <div id="menu" role="menu" hidden><button role="menuitem" onclick="document.querySelector('#menu').hidden=true;document.querySelector('#confirm').hidden=false">Delete</button></div>
-      <div id="confirm" role="dialog" hidden>Delete chat?<button onclick="document.querySelector('#target').remove();document.querySelector('#confirm').hidden=true;history.pushState({}, '', '/')">Delete</button></div>
+      <div id="confirm" role="dialog" hidden>Delete chat?<button onclick="document.querySelectorAll('a[href="/c/${target}"]').forEach(a=>a.parentElement.remove());document.querySelector('#confirm').hidden=true;history.pushState({}, '', '/')">Delete</button></div>
     `);
     await assert.rejects(deleteConversation(page, other), /does not match target/);
     await deleteConversation(page, target);
