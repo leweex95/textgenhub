@@ -1,0 +1,83 @@
+name: One-shot Psyche M9 TextGenHub acceptance
+on:
+  push:
+    branches:
+      - 'acceptance/psyche-m9-textgenhub-v2-20261210'
+    paths:
+      - '.github/workflows/psyche-m9-one-shot.yml'
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-live-integration
+  cancel-in-progress: false
+jobs:
+  native-live-acceptance:
+    if: github.repository == 'leweex95/textgenhub' && github.ref == 'refs/heads/acceptance/psyche-m9-textgenhub-v2-20261210' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: powershell
+    env:
+      PSYCHE_AUTHORIZED_RUNNER_ACCEPTANCE: '1'
+      PSYCHE_N8N_LIVE: '0'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - name: Checkout verified TextGenHub source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 'cd1cda66fe78fa70c0db69738944d5efff7b056f'
+          path: m9-textgenhub-${{ github.run_id }}
+          persist-credentials: false
+      - name: Checkout exact Psyche acceptance candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: leweex95/psyche
+          ref: '8e081fa0275c16c40515b3823bc4800fc2591657'
+          path: m9-psyche-${{ github.run_id }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify source pins and signed-in session availability without inspecting it
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
+          if ((git -C "m9-textgenhub-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne 'cd1cda66fe78fa70c0db69738944d5efff7b056f') { throw 'Unexpected TextGenHub source' }
+          if ((git -C "m9-psyche-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '8e081fa0275c16c40515b3823bc4800fc2591657') { throw 'Unexpected Psyche source' }
+          if (-not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'textgenhub/sessions.json') -PathType Leaf)) { throw 'TextGenHub session not provisioned on runner' }
+      - name: Install isolated runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = Join-Path $env:RUNNER_TEMP "psyche-m9-$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $runtime) { throw 'Fresh runtime directory required; do not replay' }
+          New-Item -ItemType Directory -Path $runtime | Out-Null
+          python -m venv (Join-Path $runtime 'venv')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $runtime 'venv/Scripts/python.exe'
+          & $python -m pip install -e "./m9-textgenhub-$env:GITHUB_RUN_ID" -e "./m9-psyche-$env:GITHUB_RUN_ID[embeddings]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location "m9-textgenhub-$env:GITHUB_RUN_ID"
+          try { npm.cmd ci --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Pop-Location }
+          npm.cmd install --prefix (Join-Path $runtime 'n8n') --no-audit --no-fund n8n@2.8.4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate actual v2 adapter import and disposable-chat signature offline
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP "psyche-m9-$env:GITHUB_RUN_ID"
+          $python = Join-Path $runtime 'venv/Scripts/python.exe'
+          & $python -c "import inspect; from textgenhub.webui import chatgpt; from psyche.llm.textgenhub import TextgenhubChatGPTProvider; assert 'delete_chat' in inspect.signature(chatgpt.ask).parameters; assert TextgenhubChatGPTProvider()._ask is chatgpt.ask; print('Actual TextGenHub v2 adapter import and disposable signature verified')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real native TextGenHub and local embedding acceptance
+        working-directory: m9-psyche-${{ github.run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = Join-Path $env:RUNNER_TEMP "psyche-m9-$env:GITHUB_RUN_ID"
+          $python = Join-Path $runtime 'venv/Scripts/python.exe'
+          $n8n = Join-Path $runtime 'n8n/node_modules/n8n/bin/n8n'
+          & $python tests/integration/n8n_direct_smoke.py --n8n-cli $n8n --self-hosted-textgenhub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
