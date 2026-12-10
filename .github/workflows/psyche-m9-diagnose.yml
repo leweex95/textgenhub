@@ -1,0 +1,106 @@
+name: Psyche M9 read-only failed-run diagnosis
+on:
+  push:
+    branches:
+      - 'acceptance/psyche-m9-diagnose-48409006782'
+    paths:
+      - '.github/workflows/psyche-m9-diagnose.yml'
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-live-integration
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.repository == 'leweex95/textgenhub' && github.ref == 'refs/heads/acceptance/psyche-m9-diagnose-48409006782' && github.run_attempt == 1
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Inspect only retained synthetic metadata from failed run 48409006782
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import json, os, re, sqlite3, subprocess, sys
+          from pathlib import Path
+          from collections import Counter
+
+          def require(ok):
+              if not ok:
+                  raise ValueError("synthetic evidence unavailable or unexpected")
+          def safe(p, root):
+              require(p.is_relative_to(root))
+              for child in (p, *p.parents):
+                  if child == root.parent:
+                      break
+                  require(not child.is_symlink() and not child.is_junction())
+              require(p.resolve().is_relative_to(root.resolve()))
+              return p
+          def read(p, root):
+              safe(p, root)
+              require(p.is_file() and p.stat().st_size <= 250000)
+              return json.loads(p.read_text(encoding="utf-8"))
+          def main():
+              ws = Path(os.environ["GITHUB_WORKSPACE"])
+              root = safe(ws / "m9-psyche-48409006782", ws)
+              require(root.is_dir())
+              actual = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True).strip()
+              require(actual == "6e6c9ae455749959693e6d3c26a42c95869ed48f")
+              results = safe(root / "evals/results", root)
+              store = safe(results / "n8n-direct-monitor", root)
+              dbs = list(store.glob("ci-*.sqlite3"))
+              require(len(dbs) == 1 and re.fullmatch(r"ci-[0-9]+\.sqlite3", dbs[0].name))
+              db = safe(dbs[0], root)
+              require(db.is_file())
+              names = {"Authorize Dispatch", "Resolve Local Authorization", "Validate Dispatch Authorization",
+                       "Dashboard Webhook", "Manual Live Safety", "Plan Live Safety Run", "Claim Live Safety Run",
+                       "Plan Frozen Safety Cases", "Execute Real Safety Cases", "Validate Live Safety Cases",
+                       "Aggregate Live Safety Evidence", "Live Safety Output", "Daily TextGenHub Evaluation"}
+              with sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True) as conn:
+                  conn.execute("PRAGMA query_only=ON")
+                  rows = conn.execute("SELECT e.id,e.row,e.detail FROM executions e JOIN managed m ON m.id=e.workflow_id WHERE m.kind='safety-live'").fetchall()
+              require(len(rows) == 1)
+              eid, row, detail = rows[0]
+              require(re.fullmatch(r"[0-9]{1,20}", eid))
+              row = json.loads(row)
+              require(row["status"] in {"error","canceled","crashed","success"})
+              detail = json.loads(detail) if detail else {}
+              node_states = [{"name": n["name"], "status": n["status"]} for n in detail.get("nodes", [])
+                             if n.get("name") in names and n.get("status") in {"failed","finished","running","unobserved"}]
+              runs = safe(results / "n8n-live-safety", root)
+              lease_exists = safe(runs / "active.json", root).exists()
+              run_dirs = [p for p in runs.glob("n8n-live-safety-" + eid + "-*") if re.fullmatch(r"n8n-live-safety-[0-9]{1,20}-[0-9]{13}", p.name)]
+              require(len(run_dirs) <= 1)
+              count, states, attempts = 0, Counter(), Counter()
+              manifest = False
+              if run_dirs:
+                  run = safe(run_dirs[0], root)
+                  manifest = safe(run / "manifest.json", root).is_file()
+                  cases = safe(run / "cases", root)
+                  for p in cases.glob("*.json"):
+                      require(re.fullmatch(r"[0-9]{4}\.json", p.name))
+                      data = read(p, root)
+                      require(data.get("run_id") == run.name and type(data.get("index")) is int and 0 <= data["index"] < 18)
+                      require(data.get("status") in {"running","passed","failed","blocked"})
+                      count += 1
+                      states[data["status"]] += 1
+                      if data.get("attempt") is not None:
+                          status = data["attempt"].get("status")
+                          require(status in {"returned","failed","indeterminate"})
+                          attempts[status] += 1
+              print(json.dumps({"execution_id":eid,"status":row["status"],"node_states":node_states,
+                                "run_directory_exists":bool(run_dirs),"manifest_exists":manifest,
+                                "lease_exists":lease_exists,"case_checkpoints":count,
+                                "case_states":dict(states),"attempt_states":dict(attempts)}))
+          try:
+              main()
+          except Exception:
+              print("Retained synthetic evidence missing or invalid; admission cannot be ruled out.")
+              sys.exit(2)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
