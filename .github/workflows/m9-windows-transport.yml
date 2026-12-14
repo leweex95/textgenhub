@@ -1,0 +1,76 @@
+name: M9 Windows stdin transport acceptance
+on:
+  push:
+    branches:
+      - 'acceptance/m9-windows-stdin-transport'
+    paths:
+      - '.github/workflows/m9-windows-transport.yml'
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-live-integration
+  cancel-in-progress: false
+jobs:
+  offline-transport:
+    if: github.repository == 'leweex95/textgenhub' && github.ref == 'refs/heads/acceptance/m9-windows-stdin-transport' && github.run_attempt == 1
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '149f20501d2ce25aa1393b49bf2776fee021fdd5'
+          path: m9-transport-${{ github.run_id }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify actual Windows pipes and content-free errors with a local synthetic child
+        working-directory: m9-transport-${{ github.run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
+          if ((git rev-parse HEAD) -cne '149f20501d2ce25aa1393b49bf2776fee021fdd5') { throw 'Unexpected source SHA' }
+          $env:PYTHONPATH = Join-Path (Get-Location) 'src'
+          @'
+          import contextlib, io, json, os, tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          from textgenhub.core.provider import SimpleProvider, BrowserRequestError
+
+          assert os.name == "nt"
+          prompt = "synthetic α\n" * 8000
+          assert len(prompt) > 32767
+          with tempfile.TemporaryDirectory(prefix="m9-synthetic-pipe-") as tmp:
+              path = Path(tmp)
+              child = path / "synthetic.cjs"
+              child.write_text(
+                  "const fs=require('node:fs');const p=fs.readFileSync(0,'utf8');"
+                  "if(!process.argv.includes('--prompt-stdin')||process.argv.some(a=>a.includes('synthetic α')))process.exit(2);"
+                  "console.log(JSON.stringify({response:String(Buffer.byteLength(p,'utf8'))}));", encoding="utf-8")
+              provider = SimpleProvider("chatgpt", child.name, path)
+              captured = io.StringIO()
+              with patch("textgenhub.core.provider._ensure_node_deps"), contextlib.redirect_stdout(captured):
+                  assert provider.ask(prompt, delete_chat=True) == str(len(prompt.encode("utf-8")))
+              assert captured.getvalue() == ""
+              child.write_text(
+                  "console.log(JSON.stringify({event:'error',stage:'generation',failure_class:'timeout',message:'SYNTHETIC_PRIVATE'}));process.exit(1);",
+                  encoding="utf-8")
+              with patch("textgenhub.core.provider._ensure_node_deps"), contextlib.redirect_stdout(captured):
+                  try:
+                      provider.ask(prompt, delete_chat=True)
+                  except BrowserRequestError as exc:
+                      assert exc.stage == "generation" and exc.failure_class == "timeout"
+                      assert "SYNTHETIC_PRIVATE" not in str(exc)
+                  else:
+                      raise AssertionError("Expected failed subprocess")
+              assert captured.getvalue() == ""
+          print(json.dumps({"windows_actual_pipe":True,"prompt_utf8_bytes":len(prompt.encode("utf-8")),
+                            "failure_metadata_validated":True,"provider_calls":0,"browser_calls":0}))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
