@@ -72,3 +72,21 @@ describe('ChatGPT exact conversation deletion', function () {
     assert.equal(new URL(page.url()).pathname, '/');
   });
 });
+
+describe('ChatGPT stdin prompt admission (offline)', function () {
+  const { spawnSync } = require('node:child_process');
+  const path = require('node:path');
+  const cli = path.resolve(__dirname, '../src/textgenhub/webui/chatgpt/chatgpt_cli.js');
+  it('accepts a long UTF-8 stdin prompt without contacting a browser', function () {
+    const prompt = 'synthetic α'.repeat(8000);
+    const r = spawnSync(process.execPath, [cli, '--prompt-stdin', '--format', 'invalid'], { input: prompt, encoding: 'utf8', timeout: 10000 });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /Invalid format/);
+    assert.ok(!r.stderr.includes(prompt));
+  });
+  it('rejects mixed prompt input modes before browser connection', function () {
+    const r = spawnSync(process.execPath, [cli, '--prompt', 'synthetic', '--prompt-stdin'], { encoding: 'utf8', timeout: 10000 });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /Use exactly one prompt input/);
+  });
+});

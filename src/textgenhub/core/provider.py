@@ -2,9 +2,47 @@
 Simple base provider for all text generation services.
 """
 from pathlib import Path
+import json
 import subprocess
 from .. import _ensure_node_deps
 from ..utils.scrape_response import extract_response_json
+
+
+class BrowserRequestError(RuntimeError):
+    """Content-free ChatGPT subprocess failure; no prompt, reply or path."""
+
+    STAGES = frozenset({"session", "fresh_chat", "generation", "deletion", "completion", "unknown"})
+
+    def __init__(self, message, *, stage="unknown", failure_class="unknown"):
+        self.stage = stage if isinstance(stage, str) and stage in self.STAGES else "unknown"
+        self.failure_class = failure_class if isinstance(failure_class, str) and failure_class in {
+            "unknown", "timeout", "transport", "request_rejected", "malformed_response"
+        } else "unknown"
+        super().__init__(message)
+
+
+def _chatgpt_failure(stdout, returncode):
+    # Only use the small, allowlisted phase emitted by the CLI itself. Never
+    # preserve raw exception text, stdout, URLs or browser response payloads.
+    stage, category = "unknown", "unknown"
+    if returncode == 3:
+        stage, category = "session", "request_rejected"
+    elif returncode == 2:
+        category = "request_rejected"
+    for line in stdout.splitlines():
+        if not line.startswith('{"event":"error",'):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("event") == "error":
+            stage = event.get("stage", "unknown")
+            category = event.get("failure_class", "unknown")
+            break
+    return BrowserRequestError(
+        "Chat deletion or generation failed", stage=stage, failure_class=category
+    )
 
 
 class SimpleProvider:
@@ -56,7 +94,7 @@ class SimpleProvider:
         if self.provider_name == "chatgpt":
             cmd = [self.node_path, str(self.cli_script), "--timeout", str(timeout), "--max-trials", str(max_trials)]
             if prompt is not None:
-                cmd.extend(["--prompt", prompt])
+                cmd.append("--prompt-stdin")
             if typing_speed is not None:
                 cmd.extend(["--typing-speed", str(typing_speed)])
             if debug:
@@ -95,24 +133,38 @@ class SimpleProvider:
                 cmd.append("true")
 
         _ensure_node_deps()
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=self.cli_script.parent) as proc:
-            if proc.stdout is not None:
-                raw_bytes = proc.stdout.read()
-                try:
-                    stdout_text = raw_bytes.decode("utf-8")
-                except UnicodeDecodeError as e:
-                    print(f"UnicodeDecodeError at byte {e.start}, replacing invalid bytes")
+        # ChatGPT prompts may exceed Windows command-line limits. Send UTF-8
+        # through a pipe, never in argv; communicate drains stdout concurrently.
+        if self.provider_name == "chatgpt":
+            try:
+                with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, cwd=self.cli_script.parent) as proc:
+                    if proc.stdout is None:
+                        raise BrowserRequestError("Subprocess stdout is None")
+                    raw_bytes, _ = proc.communicate(input=prompt.encode("utf-8") if prompt is not None else None)
                     stdout_text = raw_bytes.decode("utf-8", errors="replace")
+            except OSError:
+                raise BrowserRequestError("Browser subprocess launch failed", stage="session",
+                                          failure_class="transport") from None
+            if debug:
+                print(stdout_text)
+            if proc.returncode != 0:
+                raise _chatgpt_failure(stdout_text, proc.returncode)
+        else:
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=self.cli_script.parent) as proc:
+                if proc.stdout is not None:
+                    raw_bytes = proc.stdout.read()
+                    try:
+                        stdout_text = raw_bytes.decode("utf-8")
+                    except UnicodeDecodeError as e:
+                        print(f"UnicodeDecodeError at byte {e.start}, replacing invalid bytes")
+                        stdout_text = raw_bytes.decode("utf-8", errors="replace")
 
-                for line in stdout_text.splitlines():
-                    print(line)  # shows all Node logs live
-            else:
-                raise RuntimeError("Subprocess stdout is None. Failed to capture output.")
-
-            proc.wait()
-
-        if (delete_chat or delete_conversation is not None) and proc.returncode != 0:
-            raise RuntimeError(f"Chat deletion or generation failed: {stdout_text}")
+                    for line in stdout_text.splitlines():
+                        print(line)
+                else:
+                    raise RuntimeError("Subprocess stdout is None. Failed to capture output.")
+                proc.wait()
 
         if prompt is None and close and delete_conversation is None:
             return ""
@@ -120,4 +172,7 @@ class SimpleProvider:
         try:
             return extract_response_json(stdout_text)
         except ValueError as e:
+            if self.provider_name == "chatgpt":
+                raise BrowserRequestError("ChatGPT script did not produce JSON response",
+                                          stage="completion", failure_class="malformed_response") from None
             raise RuntimeError(f"{self.provider_name} script did not produce JSON response: {e}") from e

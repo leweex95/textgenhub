@@ -12,6 +12,8 @@ def mock_popen(output=b'{"response": "ok"}', stdout_none=False):
     if not stdout_none:
         proc.stdout.read.return_value = output
     proc.wait.return_value = None
+    proc.communicate.return_value = (output, None)
+    proc.returncode = 0
     return patch("subprocess.Popen", return_value=MagicMock(__enter__=MagicMock(return_value=proc)))
 
 def test_ask_success_and_errors():
@@ -71,3 +73,23 @@ def test_chat_deletion_flags_and_failure():
             _make_provider().ask("debug", delete_chat=True)
     with pytest.raises(ValueError, match="only supported"):
         _make_provider("deepseek").ask("debug", delete_chat=True)
+
+def test_chatgpt_long_utf8_prompt_uses_stdin_and_safe_error(capsys):
+    prompt = "synthetic α" * 8000
+    with mock_popen() as m:
+        assert _make_provider().ask(prompt, delete_chat=True) == "ok"
+        proc = m.return_value.__enter__.return_value
+        assert "--prompt-stdin" in m.call_args[0][0]
+        assert prompt not in m.call_args[0][0]
+        proc.communicate.assert_called_once_with(input=prompt.encode("utf-8"))
+    from textgenhub.core.provider import BrowserRequestError
+
+    output = b'{"event":"prompt_sent","prompt":"SYNTHETIC_PRIVATE"}\n{"event":"error","stage":"generation","failure_class":"timeout","message":"SYNTHETIC_PRIVATE"}'
+    with mock_popen(output) as m:
+        m.return_value.__enter__.return_value.returncode = 1
+        with pytest.raises(BrowserRequestError) as caught:
+            _make_provider().ask(prompt, delete_chat=True)
+        assert caught.value.stage == "generation"
+        assert caught.value.failure_class == "timeout"
+        assert "SYNTHETIC_PRIVATE" not in str(caught.value)
+    assert "SYNTHETIC_PRIVATE" not in capsys.readouterr().out
