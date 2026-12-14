@@ -5,6 +5,8 @@ def _mock_popen():
     proc = MagicMock()
     proc.stdout.read.return_value = b'{"response": "ok"}'
     proc.wait.return_value = None
+    proc.communicate.return_value = (b'{"response": "ok"}', None)
+    proc.returncode = 0
     return proc
 
 @patch("subprocess.Popen")

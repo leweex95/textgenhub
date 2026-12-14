@@ -177,6 +177,7 @@ function usage() {
   console.log('Options:');
   console.log('  --help, -h              Show this help message');
   console.log('  --prompt TEXT           The prompt to send to ChatGPT');
+  console.log('  --prompt-stdin          Read one UTF-8 prompt from stdin instead of argv');
   console.log('  --json                  Output in JSON format with events (default)');
   console.log('  --html                  Output in HTML format with events');
   console.log('  --format, -f FMT        Output format: json or html');
@@ -207,13 +208,25 @@ function usage() {
 
 function parseArgs() {
   const args = process.argv.slice(2);
-  const out = { prompt: null, format: 'json', debug: false, timeout: 120, maxTrials: 10, raw: false, closeBrowser: false, typingSpeed: null, sessionIndex: null, deleteChat: false, deleteConversationId: null };
+  const out = { prompt: null, promptStdin: false, format: 'json', debug: false, timeout: 120, maxTrials: 10, raw: false, closeBrowser: false, typingSpeed: null, sessionIndex: null, deleteChat: false, deleteConversationId: null };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--help' || a === '-h') {
       usage();
     }
+    if (a === '--prompt-stdin') {
+      if (out.promptStdin || out.prompt !== null) {
+        console.error('Use exactly one prompt input');
+        process.exit(2);
+      }
+      out.promptStdin = true;
+      continue;
+    }
     if (a === '--prompt') {
+      if (out.promptStdin || out.prompt !== null || i + 1 >= args.length) {
+        console.error('Use exactly one prompt input');
+        process.exit(2);
+      }
       out.prompt = args[i + 1];
       i++;
       continue;
@@ -290,6 +303,13 @@ function parseArgs() {
     console.error('Use --prompt to specify the prompt text.');
     usage();
   }
+  if (out.promptStdin) {
+    if (out.deleteConversationId) {
+      console.error('Do not supply a prompt when deleting an identified conversation');
+      process.exit(2);
+    }
+    out.prompt = fs.readFileSync(0, 'utf8');
+  }
   return out;
 }
 
@@ -309,6 +329,7 @@ function parseArgs() {
 
   let browser, page, browserLaunched = false, disposableStarted = false, deletionAttempted = false;
   const priorConversationIds = new Set();
+  let stage = 'session';
   try {
     if (!raw && format === 'json') {
       console.log(JSON.stringify({ event: 'connecting', timestamp: new Date().toISOString() }));
@@ -427,6 +448,7 @@ function parseArgs() {
       if (id) priorConversationIds.add(id);
     }
     if (deleteConversationId) {
+      stage = 'deletion';
       await page.goto('https://chatgpt.com/c/' + deleteConversationId, { waitUntil: 'networkidle2' });
       await deleteConversation(page, deleteConversationId);
       const updated = loadSessions();
@@ -442,6 +464,7 @@ function parseArgs() {
       process.exit(0);
     }
     if (deleteChat) {
+      stage = 'fresh_chat';
       await page.goto('https://chatgpt.com/', { waitUntil: 'networkidle2' });
       const fresh = new URL(page.url());
       if (fresh.origin !== 'https://chatgpt.com' || fresh.pathname !== '/') {
@@ -483,6 +506,7 @@ function parseArgs() {
     if (!raw && format === 'json') {
       console.log(JSON.stringify({ event: 'prompt_sent', prompt, timestamp: new Date().toISOString() }));
     }
+    stage = 'generation';
     const response = await sendPrompt(page, prompt, debug, timeout, (responseLength) => {
       if (!raw && format === 'json') {
         console.log(JSON.stringify({ event: 'response_waiting', responseLength, timestamp: new Date().toISOString() }));
@@ -492,6 +516,7 @@ function parseArgs() {
     }, typingSpeed, maxTrials);
 
     if (deleteChat) {
+      stage = 'deletion';
       const id = extractConversationFromUrl(page.url());
       if (!id || priorConversationIds.has(id)) {
         throw new Error('Disposable conversation ID missing or matches existing conversation; deletion refused');
@@ -501,6 +526,7 @@ function parseArgs() {
       if (!raw) console.log(JSON.stringify({ event: 'chat_deleted', conversationId: id }));
     }
 
+    stage = 'completion';
     // Persist conversation URL and session usage.
     try {
       const updated = loadSessions();
@@ -563,7 +589,10 @@ function parseArgs() {
       }
     }
     if (!raw && format === 'json') {
-      console.error(JSON.stringify({ event: 'error', message: error.message, stack: error.stack }));
+      const failureClass = error.name === 'TimeoutError' ? 'timeout' :
+        error.name === 'LoginRequiredError' || error.name === 'SessionInvalidError' ? 'request_rejected' :
+        error.name === 'ScrapeError' ? 'malformed_response' : 'unknown';
+      console.error(JSON.stringify({ event: 'error', stage, failure_class: failureClass, ...(debug ? { message: error.message, stack: error.stack } : {}) }));
     } else if (!raw) {
       console.error(`Error: ${error.message}`);
     } else {
