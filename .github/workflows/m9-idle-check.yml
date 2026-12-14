@@ -1,0 +1,39 @@
+name: M9 interrupted synthetic run idle check
+on:
+  push:
+    branches:
+      - 'acceptance/m9-interrupted-run-idle-check-48630852013'
+    paths:
+      - '.github/workflows/m9-idle-check.yml'
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-live-integration
+  cancel-in-progress: false
+jobs:
+  verify-idle:
+    if: github.repository == 'leweex95/textgenhub' && github.ref == 'refs/heads/acceptance/m9-interrupted-run-idle-check-48630852013' && github.run_attempt == 1
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Check only known isolated acceptance worker identities and lock presence
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
+          # Query only processes whose command lines reference the earlier
+          # synthetic checkout/runtime. Do not output command lines or paths.
+          $filter = "(Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'node.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe') AND (CommandLine LIKE '%m9-psyche-48630852013%' OR CommandLine LIKE '%m9-textgenhub-48630852013%' OR CommandLine LIKE '%psyche-m9-48630852013%')"
+          $workers = @(Get-CimInstance -ClassName Win32_Process -Filter $filter | Select-Object -ExpandProperty ProcessId)
+          $workerCount = @($workers | Where-Object { $_ -ne $PID }).Count
+          $dir = Join-Path $env:LOCALAPPDATA 'textgenhub'
+          $sessionPresent = Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
+          $locks = if (Test-Path -LiteralPath $dir -PathType Container) {
+            @(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force -ErrorAction Stop).Count
+          } else { -1 }
+          # Only existence and count; do not read session configuration,
+          # profile contents, browser tabs, user chats or lock contents.
+          [ordered]@{prior_run=48630852013;isolated_worker_count=$workerCount;session_file_exists=$sessionPresent;session_lock_count=$locks;provider_calls=0} | ConvertTo-Json -Compress
+          if ($workerCount -ne 0 -or -not $sessionPresent -or $locks -ne 0) { throw 'Local idle state not established; preserve all claims' }
