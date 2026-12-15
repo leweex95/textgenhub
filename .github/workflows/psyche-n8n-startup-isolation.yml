@@ -1,4 +1,4 @@
-name: Isolated n8n startup diagnostic (no provider)
+name: Fresh cached n8n startup diagnostic (no provider)
 on:
   push:
     branches:
@@ -14,7 +14,7 @@ jobs:
   startup:
     if: github.repository == 'leweex95/textgenhub' && github.ref == 'refs/heads/acceptance/n8n-startup-isolation-49653705786' && github.run_attempt == 1
     runs-on: [self-hosted, Windows]
-    timeout-minutes: 12
+    timeout-minutes: 35
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Test retained n8n dependencies in fresh disposable state
+      - name: Install exact n8n in fresh runtime and verify startup without providers
         shell: powershell
         env:
           PSYCHE_N8N_LIVE: '0'
@@ -30,17 +30,25 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Unexpected runner' }
+          $runtime=Join-Path $env:RUNNER_TEMP "psyche-startup-runtime-$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $runtime) { throw 'Fresh diagnostic runtime required' }
+          New-Item -ItemType Directory -Path $runtime | Out-Null
+          $env:PSYCHE_DIAGNOSTIC_RUNTIME=$runtime
+          $timer=[Diagnostics.Stopwatch]::StartNew()
+          npm.cmd install --prefix (Join-Path $runtime 'n8n') --prefer-offline --no-audit --no-fund n8n@2.8.4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Fresh n8n npm setup seconds: $([math]::Round($timer.Elapsed.TotalSeconds,1))"
           $probe=Join-Path $env:RUNNER_TEMP "psyche-startup-probe-$env:GITHUB_RUN_ID.py"
           if (Test-Path -LiteralPath $probe) { throw 'Fresh probe required' }
           @'
           import json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request, urllib.error
-          prior = pathlib.Path(os.environ["RUNNER_TEMP"]) / "psyche-m9-49653705786"
+          prior = pathlib.Path(os.environ["PSYCHE_DIAGNOSTIC_RUNTIME"])
           cli = prior / "n8n" / "node_modules" / "n8n" / "bin" / "n8n"
           def emit(**v):
               print(json.dumps({"schema_version": 1, "provider_calls": 0, "source_run": 49653705786, **v}), flush=True)
           if not cli.is_file():
-              emit(state="previous_dependency_tree_unavailable", startup_verified=False)
-              sys.exit(0)
+              emit(state="fresh_dependency_tree_unavailable", startup_verified=False)
+              sys.exit(1)
           if os.environ.get("RUNNER_ENVIRONMENT") != "self-hosted" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1":
               raise SystemExit("Unexpected runner admission")
           allowed = ("PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "HOMEDRIVE", "HOMEPATH", "SYSTEMDRIVE")
@@ -48,7 +56,7 @@ jobs:
           env.update({"N8N_DIAGNOSTICS_ENABLED":"false","N8N_VERSION_NOTIFICATIONS_ENABLED":"false","N8N_PERSONALIZATION_ENABLED":"false","PSYCHE_N8N_LIVE":"0","PSYCHE_N8N_TEXTGENHUB":"0","PSYCHE_N8N_TEXTGENHUB_UNATTENDED":"0"})
           v = subprocess.run(["node", str(cli), "--version"], env=env, capture_output=True, timeout=60)
           if v.returncode or b"2.8.4" not in v.stdout.splitlines():
-              emit(state="retained_cli_version_unverified", startup_verified=False, returncode=v.returncode)
+              emit(state="fresh_cli_version_unverified", startup_verified=False, returncode=v.returncode)
               sys.exit(1)
           with socket.socket() as a, socket.socket() as b:
               a.bind(("127.0.0.1",0)); b.bind(("127.0.0.1",0))
