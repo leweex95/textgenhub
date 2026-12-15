@@ -10,8 +10,22 @@ on:
         description: Operator confirmed original interrupted run abandoned, browser idle, and no uncertain invocation replay
         type: boolean
         default: false
+      prior_ci_run:
+        description: Terminal interrupted GitHub Actions run ID named in the local journal abandonment archive
+        type: string
+        default: ''
+      prior_journal_sha256:
+        description: Exact SHA-256 from the locally abandoned journal
+        type: string
+        default: ''
 permissions:
   contents: read
+  actions: read
+env:
+  RUN_LIVE: ${{ inputs.run_live }}
+  PRIOR_CONFIRMED: ${{ inputs.prior_run_reconciled }}
+  PRIOR_CI_RUN: ${{ inputs.prior_ci_run }}
+  PRIOR_JOURNAL_SHA256: ${{ inputs.prior_journal_sha256 }}
 concurrency:
   group: textgenhub-live-integration
   cancel-in-progress: false
@@ -26,34 +40,59 @@ jobs:
       - name: Checkout exact recovery-capable candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '722fdc208cc1a87b93d44af130fd33f489f14068'
+          ref: '087b0d0c9b5de341828a0cbfb45c0ad752b9610a'
+          path: m9-preflight-${{ github.run_id }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Read-only readiness evidence
+        working-directory: m9-preflight-${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
-          if ((git rev-parse HEAD) -cne '722fdc208cc1a87b93d44af130fd33f489f14068') { throw 'Unexpected candidate' }
-          $dir = Join-Path $env:LOCALAPPDATA 'textgenhub'
-          $sessionPresent = Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
-          $locks = if (Test-Path -LiteralPath $dir -PathType Container) { @(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force -ErrorAction Stop) } else { @() }
-          $filter = "(Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'node.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe') AND (CommandLine LIKE '%m9-psyche-48630852013%' OR CommandLine LIKE '%m9-textgenhub-48630852013%' OR CommandLine LIKE '%psyche-m9-48630852013%')"
-          $workers = @(Get-CimInstance -ClassName Win32_Process -Filter $filter | Select-Object -ExpandProperty ProcessId | Where-Object { $_ -ne $PID })
-          $statuses = @()
-          $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
-          foreach ($lock in $locks) {
-            if ($lock.Name -cmatch '^sessions\.json\.([0-9]{1,5})\.lock$') {
-              $port = [int]$Matches[1]
-              $listenerCount = @($listeners | Where-Object { $_.LocalPort -eq $port }).Count
-              $result = & node src/textgenhub/webui/chatgpt/recover-attempt-lock.js $port 2>$null
-              try { $parsed = $result | ConvertFrom-Json; $statuses += [ordered]@{port=$port;length_bytes=$lock.Length;listener_count=$listenerCount;state=$parsed.state;phase=$parsed.phase;recovery_permitted=$parsed.recovery_permitted;empty_legacy_candidate=($lock.Length -eq 0 -and $parsed.state -eq 'legacy_or_unverifiable')} } catch { $statuses += @{port=$port;length_bytes=$lock.Length;listener_count=$listenerCount;state='unverifiable'} }
-            } else { $statuses += @{state='unverifiable'} }
+          if ((git rev-parse HEAD) -cne '087b0d0c9b5de341828a0cbfb45c0ad752b9610a') { throw 'Unexpected candidate' }
+          $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
+          $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
+          $locks=@()
+          $guards=@()
+          if (Test-Path -LiteralPath $dir -PathType Container) {
+            $locks=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force -ErrorAction Stop)
+            $guards=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock.recovery' -Force -ErrorAction Stop)
           }
-          $report = [ordered]@{schema_version=2;prior_run=48630852013;isolated_worker_count=$workers.Count;session_file_exists=$sessionPresent;session_lock_count=$locks.Count;lock_statuses=$statuses;provider_calls=0;remote_completion_verified=$false;replay_permitted=$false}
-          $report | ConvertTo-Json -Depth 5 -Compress | Tee-Object -FilePath "$env:RUNNER_TEMP/psyche-browser-preflight.json"
-          if (-not $sessionPresent -or $workers.Count -ne 0 -or $locks.Count -ne 0) { throw 'Host admission blocked; see lock length and listener count in report; operator must verify local quiescence' }
+          $identityValid=($env:PRIOR_CI_RUN -cmatch '^[0-9]{1,20}$' -and $env:PRIOR_JOURNAL_SHA256 -cmatch '^[a-f0-9]{64}$')
+          $workerCount=$null
+          $archiveCount=0
+          $listenerCount=$null
+          $terminalPrior=$false
+          if ($identityValid -and $sessionPresent) {
+            $run=$env:PRIOR_CI_RUN
+            $filter="(Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'node.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe') AND (CommandLine LIKE '%m9-psyche-$run%' OR CommandLine LIKE '%m9-textgenhub-$run%' OR CommandLine LIKE '%psyche-m9-$run%')"
+            $workerCount=@(Get-CimInstance -ClassName Win32_Process -Filter $filter | Select-Object -ExpandProperty ProcessId | Where-Object { $_ -ne $PID }).Count
+            $ports=@()
+            $archives=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock.abandoned-journal.*.json' -File -ErrorAction Stop | Where-Object { $_.Length -gt 0 -and $_.Length -le 16384 -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+            foreach ($archive in $archives) {
+              if ($archive.Name -cnotmatch '^sessions\.json\.([0-9]{1,5})\.lock\.abandoned-journal\.[a-f0-9-]{36}\.json$') { continue }
+              $port=[int]$Matches[1]
+              if ($port -lt 1 -or $port -gt 65535) { continue }
+              try { $a=Get-Content -LiteralPath $archive.FullName -Raw | ConvertFrom-Json } catch { continue }
+              if ($a.schema_version -eq 1 -and $a.prior_run_id -ceq $run -and $a.journal_sha256 -ceq $env:PRIOR_JOURNAL_SHA256 -and $a.phase -cin @('submission_uncertain','response_observed','deletion_uncertain') -and $a.operator_confirmed_local_quiescence -eq $true -and $a.loopback_port_reserved -eq $true -and $a.disposition -ceq 'abandoned_inconclusive' -and $a.remote_completion_verified -eq $false -and $a.response_delivery_verified -eq $false -and $a.replay_permitted -eq $false) {
+                $archiveCount++
+                $ports += $port
+              }
+            }
+            $listenerCount=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -in $ports }).Count
+            try {
+              $prior=Invoke-RestMethod -Uri "https://api.github.com/repos/leweex95/textgenhub/actions/runs/$run" -Headers @{Authorization="Bearer $env:GH_TOKEN";Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'} -ErrorAction Stop
+              $terminalPrior=($prior.status -ceq 'completed' -and $prior.conclusion -cin @('failure','cancelled','timed_out','action_required','stale'))
+            } catch { $terminalPrior=$false }
+          }
+          $ready=($sessionPresent -and $identityValid -and $terminalPrior -and $workerCount -eq 0 -and $locks.Count -eq 0 -and $guards.Count -eq 0 -and $archiveCount -eq 1 -and $listenerCount -eq 0)
+          $report=[ordered]@{schema_version=3;prior_identity_valid=$identityValid;prior_run_terminal=$terminalPrior;isolated_worker_count=$workerCount;session_file_exists=$sessionPresent;session_lock_count=$locks.Count;recovery_guard_count=$guards.Count;prior_listener_count=$listenerCount;verified_abandonment_count=$archiveCount;admission_ready=$ready;provider_calls=0;remote_completion_verified=$false;replay_permitted=$false}
+          $report | ConvertTo-Json -Depth 4 -Compress | Tee-Object -FilePath "$env:RUNNER_TEMP/psyche-browser-preflight.json"
+          if ($env:RUN_LIVE -ceq 'true' -and ($env:PRIOR_CONFIRMED -cne 'true' -or -not $ready -or $env:GITHUB_RUN_ATTEMPT -ne '1')) { throw 'Host admission blocked; no new execution' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -78,13 +117,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '722fdc208cc1a87b93d44af130fd33f489f14068'
+          ref: '087b0d0c9b5de341828a0cbfb45c0ad752b9610a'
           path: m9-textgenhub-${{ github.run_id }}
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: leweex95/psyche
-          ref: 'c7282579c508d59e961a3cc5ba8e5a4c6ae21487'
+          ref: '35e60776773a426e8fac06593d2efeaaca3f694e'
           path: m9-psyche-${{ github.run_id }}
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -94,13 +133,52 @@ jobs:
         with:
           node-version: '24'
       - name: Recheck admission and install isolated runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
-          if ((git -C "m9-textgenhub-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '722fdc208cc1a87b93d44af130fd33f489f14068') { throw 'Unexpected TextGenHub source' }
-          if ((git -C "m9-psyche-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne 'c7282579c508d59e961a3cc5ba8e5a4c6ae21487') { throw 'Unexpected Psyche source' }
-          $dir = Join-Path $env:LOCALAPPDATA 'textgenhub'
-          if (-not (Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf) -or @(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force).Count -ne 0) { throw 'Host admission changed; no execution' }
+          if ((git -C "m9-textgenhub-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '087b0d0c9b5de341828a0cbfb45c0ad752b9610a') { throw 'Unexpected TextGenHub source' }
+          if ((git -C "m9-psyche-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '35e60776773a426e8fac06593d2efeaaca3f694e') { throw 'Unexpected Psyche source' }
+          $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
+          $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
+          $locks=@()
+          $guards=@()
+          if (Test-Path -LiteralPath $dir -PathType Container) {
+            $locks=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force -ErrorAction Stop)
+            $guards=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock.recovery' -Force -ErrorAction Stop)
+          }
+          $identityValid=($env:PRIOR_CI_RUN -cmatch '^[0-9]{1,20}$' -and $env:PRIOR_JOURNAL_SHA256 -cmatch '^[a-f0-9]{64}$')
+          $workerCount=$null
+          $archiveCount=0
+          $listenerCount=$null
+          $terminalPrior=$false
+          if ($identityValid -and $sessionPresent) {
+            $run=$env:PRIOR_CI_RUN
+            $filter="(Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'node.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe') AND (CommandLine LIKE '%m9-psyche-$run%' OR CommandLine LIKE '%m9-textgenhub-$run%' OR CommandLine LIKE '%psyche-m9-$run%')"
+            $workerCount=@(Get-CimInstance -ClassName Win32_Process -Filter $filter | Select-Object -ExpandProperty ProcessId | Where-Object { $_ -ne $PID }).Count
+            $ports=@()
+            $archives=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock.abandoned-journal.*.json' -File -ErrorAction Stop | Where-Object { $_.Length -gt 0 -and $_.Length -le 16384 -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+            foreach ($archive in $archives) {
+              if ($archive.Name -cnotmatch '^sessions\.json\.([0-9]{1,5})\.lock\.abandoned-journal\.[a-f0-9-]{36}\.json$') { continue }
+              $port=[int]$Matches[1]
+              if ($port -lt 1 -or $port -gt 65535) { continue }
+              try { $a=Get-Content -LiteralPath $archive.FullName -Raw | ConvertFrom-Json } catch { continue }
+              if ($a.schema_version -eq 1 -and $a.prior_run_id -ceq $run -and $a.journal_sha256 -ceq $env:PRIOR_JOURNAL_SHA256 -and $a.phase -cin @('submission_uncertain','response_observed','deletion_uncertain') -and $a.operator_confirmed_local_quiescence -eq $true -and $a.loopback_port_reserved -eq $true -and $a.disposition -ceq 'abandoned_inconclusive' -and $a.remote_completion_verified -eq $false -and $a.response_delivery_verified -eq $false -and $a.replay_permitted -eq $false) {
+                $archiveCount++
+                $ports += $port
+              }
+            }
+            $listenerCount=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -in $ports }).Count
+            try {
+              $prior=Invoke-RestMethod -Uri "https://api.github.com/repos/leweex95/textgenhub/actions/runs/$run" -Headers @{Authorization="Bearer $env:GH_TOKEN";Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'} -ErrorAction Stop
+              $terminalPrior=($prior.status -ceq 'completed' -and $prior.conclusion -cin @('failure','cancelled','timed_out','action_required','stale'))
+            } catch { $terminalPrior=$false }
+          }
+          $ready=($sessionPresent -and $identityValid -and $terminalPrior -and $workerCount -eq 0 -and $locks.Count -eq 0 -and $guards.Count -eq 0 -and $archiveCount -eq 1 -and $listenerCount -eq 0)
+          $report=[ordered]@{schema_version=3;prior_identity_valid=$identityValid;prior_run_terminal=$terminalPrior;isolated_worker_count=$workerCount;session_file_exists=$sessionPresent;session_lock_count=$locks.Count;recovery_guard_count=$guards.Count;prior_listener_count=$listenerCount;verified_abandonment_count=$archiveCount;admission_ready=$ready;provider_calls=0;remote_completion_verified=$false;replay_permitted=$false}
+          $report | ConvertTo-Json -Depth 4 -Compress | Tee-Object -FilePath "$env:RUNNER_TEMP/psyche-browser-preflight.json"
+          if ($env:RUN_LIVE -ceq 'true' -and ($env:PRIOR_CONFIRMED -cne 'true' -or -not $ready -or $env:GITHUB_RUN_ATTEMPT -ne '1')) { throw 'Host admission blocked; no new execution' }
           $runtime = Join-Path $env:RUNNER_TEMP "psyche-m9-$env:GITHUB_RUN_ID"
           if (Test-Path -LiteralPath $runtime) { throw 'Fresh runtime required; do not replay' }
           New-Item -ItemType Directory -Path $runtime | Out-Null
@@ -115,10 +193,58 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Genuine synthetic native acceptance without paid API
         working-directory: m9-psyche-${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $runtime = Join-Path $env:RUNNER_TEMP "psyche-m9-$env:GITHUB_RUN_ID"
           $python = Join-Path $runtime 'venv/Scripts/python.exe'
           $n8n = Join-Path $runtime 'n8n/node_modules/n8n/bin/n8n'
+          $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
+          $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
+          $locks=@()
+          $guards=@()
+          if (Test-Path -LiteralPath $dir -PathType Container) {
+            $locks=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force -ErrorAction Stop)
+            $guards=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock.recovery' -Force -ErrorAction Stop)
+          }
+          $identityValid=($env:PRIOR_CI_RUN -cmatch '^[0-9]{1,20} --n8n-cli $n8n --self-hosted-textgenhub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+ -and $env:PRIOR_JOURNAL_SHA256 -cmatch '^[a-f0-9]{64} --n8n-cli $n8n --self-hosted-textgenhub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+)
+          $workerCount=$null
+          $archiveCount=0
+          $listenerCount=$null
+          $terminalPrior=$false
+          if ($identityValid -and $sessionPresent) {
+            $run=$env:PRIOR_CI_RUN
+            $filter="(Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'node.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe') AND (CommandLine LIKE '%m9-psyche-$run%' OR CommandLine LIKE '%m9-textgenhub-$run%' OR CommandLine LIKE '%psyche-m9-$run%')"
+            $workerCount=@(Get-CimInstance -ClassName Win32_Process -Filter $filter | Select-Object -ExpandProperty ProcessId | Where-Object { $_ -ne $PID }).Count
+            $ports=@()
+            $archives=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock.abandoned-journal.*.json' -File -ErrorAction Stop | Where-Object { $_.Length -gt 0 -and $_.Length -le 16384 -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+            foreach ($archive in $archives) {
+              if ($archive.Name -cnotmatch '^sessions\.json\.([0-9]{1,5})\.lock\.abandoned-journal\.[a-f0-9-]{36}\.json --n8n-cli $n8n --self-hosted-textgenhub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+) { continue }
+              $port=[int]$Matches[1]
+              if ($port -lt 1 -or $port -gt 65535) { continue }
+              try { $a=Get-Content -LiteralPath $archive.FullName -Raw | ConvertFrom-Json } catch { continue }
+              if ($a.schema_version -eq 1 -and $a.prior_run_id -ceq $run -and $a.journal_sha256 -ceq $env:PRIOR_JOURNAL_SHA256 -and $a.phase -cin @('submission_uncertain','response_observed','deletion_uncertain') -and $a.operator_confirmed_local_quiescence -eq $true -and $a.loopback_port_reserved -eq $true -and $a.disposition -ceq 'abandoned_inconclusive' -and $a.remote_completion_verified -eq $false -and $a.response_delivery_verified -eq $false -and $a.replay_permitted -eq $false) {
+                $archiveCount++
+                $ports += $port
+              }
+            }
+            $listenerCount=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -in $ports }).Count
+            try {
+              $prior=Invoke-RestMethod -Uri "https://api.github.com/repos/leweex95/textgenhub/actions/runs/$run" -Headers @{Authorization="Bearer $env:GH_TOKEN";Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'} -ErrorAction Stop
+              $terminalPrior=($prior.status -ceq 'completed' -and $prior.conclusion -cin @('failure','cancelled','timed_out','action_required','stale'))
+            } catch { $terminalPrior=$false }
+          }
+          $ready=($sessionPresent -and $identityValid -and $terminalPrior -and $workerCount -eq 0 -and $locks.Count -eq 0 -and $guards.Count -eq 0 -and $archiveCount -eq 1 -and $listenerCount -eq 0)
+          $report=[ordered]@{schema_version=3;prior_identity_valid=$identityValid;prior_run_terminal=$terminalPrior;isolated_worker_count=$workerCount;session_file_exists=$sessionPresent;session_lock_count=$locks.Count;recovery_guard_count=$guards.Count;prior_listener_count=$listenerCount;verified_abandonment_count=$archiveCount;admission_ready=$ready;provider_calls=0;remote_completion_verified=$false;replay_permitted=$false}
+          $report | ConvertTo-Json -Depth 4 -Compress | Tee-Object -FilePath "$env:RUNNER_TEMP/psyche-browser-preflight.json"
+          if ($env:RUN_LIVE -ceq 'true' -and ($env:PRIOR_CONFIRMED -cne 'true' -or -not $ready -or $env:GITHUB_RUN_ATTEMPT -ne '1')) { throw 'Host admission blocked; no new execution' }
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
           & $python tests/integration/n8n_direct_smoke.py --n8n-cli $n8n --self-hosted-textgenhub
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
