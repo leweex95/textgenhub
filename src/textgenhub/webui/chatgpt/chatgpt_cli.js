@@ -3,6 +3,7 @@ import { argv } from 'process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { acquireAttemptLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, sendPrompt, deleteConversation } from './lib/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -330,6 +331,7 @@ function parseArgs() {
   let browser, page, browserLaunched = false, disposableStarted = false, deletionAttempted = false;
   const priorConversationIds = new Set();
   let stage = 'session';
+  let attemptLock;
   try {
     if (!raw && format === 'json') {
       console.log(JSON.stringify({ event: 'connecting', timestamp: new Date().toISOString() }));
@@ -352,16 +354,8 @@ function parseArgs() {
     // Serialize all CLI operations against the same browser, including non-deleting requests.
     // ponytail: fail closed on contention; a killed process may leave a stale lock.
     const lockPath = getSessionsFilePath() + '.' + debugPort + '.lock';
-    try {
-      const fd = fs.openSync(lockPath, 'wx');
-      fs.closeSync(fd);
-    } catch (error) {
-      if (error.code === 'EEXIST') throw new Error('Browser session is busy or has a stale lock: ' + lockPath);
-      throw error;
-    }
-    process.on('exit', () => {
-      try { fs.unlinkSync(lockPath); } catch { /* best effort */ }
-    });
+    attemptLock = acquireAttemptLock(lockPath);
+    process.on('exit', () => attemptLock.releaseIfSafe());
     const browserURL = `http://127.0.0.1:${debugPort}`;
     const userDataDir = selectedSession.userDataDir || getDefaultUserDataDir();
 
@@ -449,6 +443,7 @@ function parseArgs() {
     }
     if (deleteConversationId) {
       stage = 'deletion';
+      attemptLock.mark('deletion_uncertain');
       await page.goto('https://chatgpt.com/c/' + deleteConversationId, { waitUntil: 'networkidle2' });
       await deleteConversation(page, deleteConversationId);
       const updated = loadSessions();
@@ -459,6 +454,7 @@ function parseArgs() {
         entry.lastConversationUrl = null;
         saveSessions(updated);
       }
+      attemptLock.mark('finished');
       console.log(JSON.stringify({ event: 'chat_deleted', conversationId: deleteConversationId, response: '' }));
       if (closeBrowser) await browser.close();
       process.exit(0);
@@ -507,6 +503,7 @@ function parseArgs() {
       console.log(JSON.stringify({ event: 'prompt_sent', prompt, timestamp: new Date().toISOString() }));
     }
     stage = 'generation';
+    attemptLock.mark('submission_uncertain');
     const response = await sendPrompt(page, prompt, debug, timeout, (responseLength) => {
       if (!raw && format === 'json') {
         console.log(JSON.stringify({ event: 'response_waiting', responseLength, timestamp: new Date().toISOString() }));
@@ -514,6 +511,7 @@ function parseArgs() {
         console.log(`Waiting for response to complete... (${responseLength} chars)`);
       }
     }, typingSpeed, maxTrials);
+    attemptLock.mark('response_observed');
 
     if (deleteChat) {
       stage = 'deletion';
@@ -522,10 +520,12 @@ function parseArgs() {
         throw new Error('Disposable conversation ID missing or matches existing conversation; deletion refused');
       }
       deletionAttempted = true;
+      attemptLock.mark('deletion_uncertain');
       await deleteConversation(page, id);
       if (!raw) console.log(JSON.stringify({ event: 'chat_deleted', conversationId: id }));
     }
 
+    attemptLock.mark('finished');
     stage = 'completion';
     // Persist conversation URL and session usage.
     try {
