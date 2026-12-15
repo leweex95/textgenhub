@@ -1,0 +1,59 @@
+name: Psyche retained lock metadata diagnostic
+on:
+  push:
+    branches:
+      - 'acceptance/m9-lock-metadata-20261215'
+    paths:
+      - '.github/workflows/psyche-browser-preflight-metadata.yml'
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-live-integration
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'leweex95/textgenhub' && github.run_attempt == 1
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout exact recovery-capable candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '722fdc208cc1a87b93d44af130fd33f489f14068'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read-only readiness evidence
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
+          if ((git rev-parse HEAD) -cne '722fdc208cc1a87b93d44af130fd33f489f14068') { throw 'Unexpected candidate' }
+          $dir = Join-Path $env:LOCALAPPDATA 'textgenhub'
+          $sessionPresent = Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
+          $locks = if (Test-Path -LiteralPath $dir -PathType Container) { @(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force -ErrorAction Stop) } else { @() }
+          $filter = "(Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'node.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe') AND (CommandLine LIKE '%m9-psyche-48630852013%' OR CommandLine LIKE '%m9-textgenhub-48630852013%' OR CommandLine LIKE '%psyche-m9-48630852013%')"
+          $workers = @(Get-CimInstance -ClassName Win32_Process -Filter $filter | Select-Object -ExpandProperty ProcessId | Where-Object { $_ -ne $PID })
+          $statuses = @()
+          $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+          foreach ($lock in $locks) {
+            if ($lock.Name -cmatch '^sessions\.json\.([0-9]{1,5})\.lock$') {
+              $port = [int]$Matches[1]
+              $listenerCount = @($listeners | Where-Object { $_.LocalPort -eq $port }).Count
+              $result = & node src/textgenhub/webui/chatgpt/recover-attempt-lock.js $port 2>$null
+              try { $parsed = $result | ConvertFrom-Json; $statuses += [ordered]@{port=$port;length_bytes=$lock.Length;listener_count=$listenerCount;state=$parsed.state;phase=$parsed.phase;recovery_permitted=$parsed.recovery_permitted;empty_legacy_candidate=($lock.Length -eq 0 -and $parsed.state -eq 'legacy_or_unverifiable')} } catch { $statuses += @{port=$port;length_bytes=$lock.Length;listener_count=$listenerCount;state='unverifiable'} }
+            } else { $statuses += @{state='unverifiable'} }
+          }
+          $report = [ordered]@{schema_version=2;prior_run=48630852013;isolated_worker_count=$workers.Count;session_file_exists=$sessionPresent;session_lock_count=$locks.Count;lock_statuses=$statuses;provider_calls=0;remote_completion_verified=$false;replay_permitted=$false}
+          $report | ConvertTo-Json -Depth 5 -Compress | Tee-Object -FilePath "$env:RUNNER_TEMP/psyche-browser-preflight.json"
+          if (-not $sessionPresent -or $workers.Count -ne 0 -or $locks.Count -ne 0) { throw 'Host admission blocked; see lock length and listener count in report; operator must verify local quiescence' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-acceptance-preflight
+          path: ${{ runner.temp }}/psyche-browser-preflight.json
+          if-no-files-found: warn
+          retention-days: 7
