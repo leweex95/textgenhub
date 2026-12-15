@@ -2,9 +2,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {spawnSync}=require('node:child_process');
+const {pathToFileURL}=require('node:url');
 describe('Durable browser invocation lock', function () {
- let acquireAttemptLock, dirs;
- before(async function () { ({acquireAttemptLock}=await import('../src/textgenhub/webui/chatgpt/lib/attempt-lock.js')); });
+ let acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, dirs;
+ before(async function () { ({acquireAttemptLock,inspectAttemptLock,reconcileAttemptLock}=await import('../src/textgenhub/webui/chatgpt/lib/attempt-lock.js')); });
  beforeEach(function () { dirs=[]; });
  afterEach(function () { for(const dir of dirs)fs.rmSync(dir,{recursive:true,force:true}); });
  function makePath(){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'attempt-lock-'));dirs.push(dir);return path.join(dir,'session.lock');}
@@ -25,4 +27,37 @@ describe('Durable browser invocation lock', function () {
  it('releases pre-submission ownership but blocks legacy locks',function(){
   const p=makePath(),lock=acquireAttemptLock(p);assert.equal(lock.releaseIfSafe(),true);fs.writeFileSync(p,'');assert.throws(()=>acquireAttemptLock(p),/busy/);assert.equal(fs.existsSync(p),true);
  });
+ function abandoned(p,phase){
+  const moduleUrl=pathToFileURL(path.resolve(__dirname,'../src/textgenhub/webui/chatgpt/lib/attempt-lock.js')).href;
+  const code=`import {acquireAttemptLock} from ${JSON.stringify(moduleUrl)};
+    const lock=acquireAttemptLock(${JSON.stringify(p)});
+    if (${JSON.stringify(phase)}!=='acquired') lock.mark('submission_uncertain');
+    if (${JSON.stringify(phase)}==='finished'){lock.mark('response_observed');lock.mark('finished');}`;
+  const child=spawnSync(process.execPath,['--input-type=module','-e',code],{encoding:'utf8'});
+  assert.equal(child.status,0,child.stderr);
+ }
+ it('reconciles only provably abandoned acquired or finished journals; retains archive',function(){
+  for(const phase of ['acquired','finished']){
+   const p=makePath();abandoned(p,phase);
+   assert.equal(inspectAttemptLock(p).recovery_permitted,true);
+   const report=reconcileAttemptLock(p);
+   assert.equal(report.phase,phase);assert.equal(report.replay_permitted,false);
+   assert.equal(report.response_delivery_verified,false);assert.equal(fs.existsSync(p),false);
+   const files=fs.readdirSync(path.dirname(p));assert.equal(files.length,1);
+   const archive=JSON.parse(fs.readFileSync(path.join(path.dirname(p),files[0]),'utf8'));
+   assert.equal(archive.journal.at(-1).phase,phase);assert.equal(archive.replay_permitted,false);
+   const next=acquireAttemptLock(p);assert.equal(next.releaseIfSafe(),true);
+  }
+ });
+ it('does not reconcile dead-owner uncertain, current-owner, malformed or legacy records',function(){
+  const p=makePath();abandoned(p,'submission_uncertain');
+  assert.equal(inspectAttemptLock(p).state,'remote_outcome_uncertain');assert.throws(()=>reconcileAttemptLock(p));assert.equal(fs.existsSync(p),true);
+  const q=makePath(),active=acquireAttemptLock(q);assert.equal(inspectAttemptLock(q).state,'owner_active_or_unknown');
+  assert.throws(()=>reconcileAttemptLock(q));assert.equal(active.releaseIfSafe(),true);
+  for(const data of ['', '{"schema_version":1}', '{}\n']){
+   const r=makePath();fs.writeFileSync(r,data);assert.equal(inspectAttemptLock(r).recovery_permitted,false);
+   assert.throws(()=>reconcileAttemptLock(r));assert.equal(fs.readFileSync(r,'utf8'),data);
+  }
+ });
+
 });
