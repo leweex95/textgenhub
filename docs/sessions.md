@@ -41,3 +41,38 @@ poetry run textgenhub sessions init --index 2
 # 3. Verify
 poetry run textgenhub sessions list
 ```
+
+## Interrupted legacy browser requests (do not delete session data)
+
+A stale lock is not evidence that the remote request finished. Never rerun the
+original uncertain invocation. Stop Psyche/TextGenHub jobs and any other
+callers of the session, confirm the prior isolated CI execution is terminal,
+inspect the dedicated browser locally, then close that browser normally.
+Do not close unrelated browsers or delete conversations. If the browser is
+still generating, leave the lock in place until the operator has resolved it.
+
+From a checkout containing this recovery command, list only lock metadata:
+
+```powershell
+Get-ChildItem (Join-Path $env:LOCALAPPDATA 'textgenhub') -Filter 'sessions.json.*.lock' |
+  Select-Object Name, Length, LastWriteTime
+```
+
+Use the exact port from the filename. Inspect without modifying anything:
+
+```powershell
+node src/textgenhub/webui/chatgpt/recover-attempt-lock.js PORT
+```
+
+Only for an empty legacy lock, after confirming all callers stopped and the
+dedicated browser closed, explicitly abandon the original run as inconclusive:
+
+```powershell
+node src/textgenhub/webui/chatgpt/recover-attempt-lock.js PORT --abandon-empty-legacy-after-local-quiescence PRIOR_RUN_ID
+```
+
+The command reserves the loopback port and durably archives the disposition
+before removing the exact empty lock. A nonempty or unknown lock remains blocked.
+It never claims remote completion, response delivery, or permission to replay.
+Keep the archive and original acceptance evidence. A subsequent run must use a
+fresh isolated runtime and new execution identity, not a retry of the old run.
