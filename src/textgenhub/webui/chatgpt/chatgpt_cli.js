@@ -577,8 +577,11 @@ function parseArgs() {
     }
     process.exit(0);
   } catch (error) {
-    // Best-effort cleanup after a failed generation, never retry an ambiguous deletion.
-    if (disposableStarted && !deletionAttempted && page) {
+    // Generation failure can occur after remote submission. Preserve the
+    // disposable conversation for reconciliation; deleting it would destroy
+    // the evidence needed to determine whether a response was received.
+    // Never retry an ambiguous deletion either.
+    if (disposableStarted && !deletionAttempted && page && stage !== 'generation') {
       const id = extractConversationFromUrl(page.url());
       if (id && !priorConversationIds.has(id)) {
         try {
