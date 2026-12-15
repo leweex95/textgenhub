@@ -100,7 +100,7 @@ describe('Durable browser invocation lock', function () {
   assert.equal(status.state,'remote_outcome_uncertain');assert.match(status.journal_sha256,/^[a-f0-9]{64}$/);
   const opts={confirmedQuiescent:true,priorRunId:'123',journalSha256:status.journal_sha256};
   await assert.rejects(abandonUncertainJournal(p,port,{...opts,confirmedQuiescent:false}));
-  await assert.rejects(abandonUncertainJournal(p,port,{...opts,journalSha256:'0'.repeat(64)}));
+  await assert.rejects(abandonUncertainJournal(p,port,{...opts,journalSha256:'0'.repeat(64)}), {reason:'journal_digest_mismatch'});
   assert.equal(fs.existsSync(p),true);
   const result=await abandonUncertainJournal(p,port,opts);
   assert.equal(result.state,'journal_abandoned');assert.equal(result.remote_completion_verified,false);
@@ -115,12 +115,12 @@ describe('Durable browser invocation lock', function () {
   const p=path.join(path.dirname(makePath()),'sessions.json.'+port+'.lock');
   abandoned(p,'submission_uncertain');
   const opts={confirmedQuiescent:true,priorRunId:'123',journalSha256:inspectAttemptLock(p).journal_sha256};
-  try {await assert.rejects(abandonUncertainJournal(p,port,opts));}
+  try {await assert.rejects(abandonUncertainJournal(p,port,opts),{reason:'debug_port_in_use'});}
   finally {await new Promise(resolve=>server.close(resolve));}
   assert.equal(fs.existsSync(p),true);
   const q=path.join(path.dirname(makePath()),'sessions.json.'+port+'.lock');
   const live=acquireAttemptLock(q);live.mark('submission_uncertain');
-  await assert.rejects(abandonUncertainJournal(q,port,{...opts,journalSha256:inspectAttemptLock(q).journal_sha256}));
+  await assert.rejects(abandonUncertainJournal(q,port,{...opts,journalSha256:inspectAttemptLock(q).journal_sha256}),{reason:'owner_active_or_unknown'});
   assert.equal(live.releaseIfSafe(),false);assert.equal(fs.existsSync(q),true);
  });
 
