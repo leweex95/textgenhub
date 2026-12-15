@@ -102,7 +102,7 @@ jobs:
           retention-days: 7
   acceptance:
     needs: preflight
-    if: inputs.run_live && inputs.prior_run_reconciled && github.run_attempt == 1
+    if: inputs.run_live && inputs.prior_run_reconciled && github.run_attempt == 1 && github.ref == 'refs/heads/master'
     runs-on: [self-hosted, Windows]
     timeout-minutes: 360
     defaults:
@@ -132,6 +132,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Checkout exact trusted workflow helper
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: m9-bootstrap-${{ github.run_id }}
+          persist-credentials: false
       - name: Recheck admission and install isolated runtime
         env:
           GH_TOKEN: ${{ github.token }}
@@ -194,14 +200,12 @@ jobs:
           try { npm.cmd ci --prefer-offline --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Pop-Location }
           Write-Host "TextGenHub npm setup seconds: $([math]::Round($timer.Elapsed.TotalSeconds,1))"
           $timer.Restart()
-          # Reuse npm's integrity-checked package download cache, not mutable node_modules or runtime data.
-          npm.cmd install --prefix (Join-Path $runtime 'n8n') --prefer-offline --no-audit --no-fund n8n@2.8.4
+          # Only dependency files are cached. Browser, n8n DB, venv and
+          # runtime data remain isolated; the original live guard is unchanged.
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+          python "m9-bootstrap-$env:GITHUB_RUN_ID/scripts/n8n_dependency_cache.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host "n8n npm setup seconds: $([math]::Round($timer.Elapsed.TotalSeconds,1))"
-          $n8n = Join-Path $runtime 'n8n/node_modules/n8n/bin/n8n'
-          if (-not (Test-Path -LiteralPath $n8n -PathType Leaf)) { throw 'n8n CLI missing after installation' }
-          $version = @(node $n8n --version)
-          if ($LASTEXITCODE -ne 0 -or -not ($version -contains '2.8.4')) { throw 'n8n CLI version check failed' }
+          Write-Host "Verified n8n dependency setup seconds: $([math]::Round($timer.Elapsed.TotalSeconds,1))"
           Write-Host 'n8n CLI version 2.8.4 verified before acceptance'
       - name: Genuine synthetic native acceptance without paid API
         working-directory: m9-psyche-${{ github.run_id }}
@@ -211,7 +215,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $runtime = Join-Path $env:RUNNER_TEMP "psyche-m9-$env:GITHUB_RUN_ID"
           $python = Join-Path $runtime 'venv/Scripts/python.exe'
-          $n8n = Join-Path $runtime 'n8n/node_modules/n8n/bin/n8n'
+          $n8n = $env:PSYCHE_N8N_CLI
+          if (-not $n8n -or -not (Test-Path -LiteralPath $n8n -PathType Leaf)) { throw 'Verified n8n CLI unavailable' }
           $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
           $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
           $locks=@()
