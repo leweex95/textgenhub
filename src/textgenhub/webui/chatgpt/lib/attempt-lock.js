@@ -49,3 +49,87 @@ export function acquireAttemptLock(lockPath) {
   try { mark('acquired'); } catch (error) { try {fs.closeSync(fd);} catch {} throw error; }
   return {mark,releaseIfSafe};
 }
+
+const NEXT_PHASES = {
+  acquired: ['submission_uncertain', 'deletion_uncertain'],
+  submission_uncertain: ['response_observed'],
+  response_observed: ['deletion_uncertain', 'finished'],
+  deletion_uncertain: ['finished'],
+  finished: [],
+};
+
+function readEvidence(lockPath) {
+  const stat = fs.lstatSync(lockPath);
+  if (!stat.isFile() || stat.size < 1 || stat.size > 16384) throw new Error('Unverifiable lock');
+  const bytes = fs.readFileSync(lockPath, 'utf8');
+  if (!bytes.endsWith('\n')) throw new Error('Incomplete journal');
+  const rows = bytes.slice(0,-1).split('\n').map(line => JSON.parse(line));
+  const first = rows[0];
+  if (!first || first.phase !== 'acquired' || rows.length > 5) throw new Error('Invalid journal');
+  for (let i=0;i<rows.length;i++) {
+    const row=rows[i];
+    if (!row || Object.keys(row).sort().join(',') !== 'observed_ms,owner,phase,pid,schema_version' ||
+        row.schema_version !== 1 || typeof row.owner !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(row.owner) ||
+        row.owner !== first.owner || row.pid !== first.pid || !Number.isSafeInteger(row.pid) || row.pid<=0 ||
+        !Number.isSafeInteger(row.observed_ms) || row.observed_ms<=0 ||
+        (i>0 && (!NEXT_PHASES[rows[i-1].phase]?.includes(row.phase) ||
+         row.observed_ms<rows[i-1].observed_ms))) throw new Error('Invalid journal');
+  }
+  return {stat,bytes,last:rows.at(-1)};
+}
+
+function ownerGone(pid) {
+  try { process.kill(pid,0); return false; }
+  catch (error) { return error.code === 'ESRCH'; }
+}
+
+// Only future well-formed journals with provably absent local owners can be
+// reconciled automatically. Never infer remote completion from an absent PID.
+export function inspectAttemptLock(lockPath) {
+  let evidence;
+  try { evidence=readEvidence(lockPath); }
+  catch (error) {
+    return {state:error.code==='ENOENT'?'absent':'legacy_or_unverifiable',recovery_permitted:false};
+  }
+  const {last}=evidence;
+  if (!ownerGone(last.pid)) return {state:'owner_active_or_unknown',phase:last.phase,recovery_permitted:false};
+  const safe=['acquired','finished'].includes(last.phase);
+  return {state:safe?'locally_reconcilable':'remote_outcome_uncertain',phase:last.phase,recovery_permitted:safe};
+}
+
+// Serialize recoverers independently of the original exclusive session lock.
+// Archive the exact content-free evidence before unlinking, and never retry
+// the original invocation. A crash or competing owner fails closed.
+export function reconcileAttemptLock(lockPath) {
+  const guard=lockPath+'.recovery';
+  const guardFd=fs.openSync(guard,'wx',0o600);
+  try {
+    const evidence=readEvidence(lockPath);
+    const {last}=evidence;
+    if (!ownerGone(last.pid) || !['acquired','finished'].includes(last.phase)) throw new Error('Recovery denied');
+    const archive=lockPath+'.reconciled.'+last.owner+'.json';
+    const record=JSON.stringify({schema_version:1,owner:last.owner,pid:last.pid,
+      phase:last.phase,disposition:last.phase==='acquired'?'no_submission_started':'remote_operation_finished',
+      response_delivery_verified:false,replay_permitted:false,journal:JSON.parse('['+evidence.bytes.trim().split('\n').join(',')+']')})+'\n';
+    let fd;
+    try {
+      fd=fs.openSync(archive,'wx',0o600);
+      fs.writeFileSync(fd,record,{encoding:'utf8'}); fs.fsyncSync(fd);
+    } catch (error) {
+      if (error.code!=='EEXIST' || fs.lstatSync(archive).isFile()===false ||
+          fs.readFileSync(archive,'utf8')!==record) throw error;
+      // An existing identical archive may follow a prior interrupted recovery.
+      const prior=fs.openSync(archive,'r+');try{fs.fsyncSync(prior);}finally{fs.closeSync(prior);}
+    } finally { if(fd!==undefined)fs.closeSync(fd); }
+    const current=readEvidence(lockPath);
+    if (current.stat.ino!==evidence.stat.ino || current.stat.dev!==evidence.stat.dev ||
+        current.bytes!==evidence.bytes || !ownerGone(last.pid)) throw new Error('Lock changed');
+    fs.unlinkSync(lockPath);
+    return {state:'reconciled',phase:last.phase,replay_permitted:false,response_delivery_verified:false};
+  } finally {
+    fs.closeSync(guardFd);
+    // No other recoverer can acquire this path until we release it.
+    fs.unlinkSync(guard);
+  }
+}

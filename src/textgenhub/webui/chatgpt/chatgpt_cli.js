@@ -585,7 +585,10 @@ function parseArgs() {
       const id = extractConversationFromUrl(page.url());
       if (id && !priorConversationIds.has(id)) {
         try {
+          // Cleanup is itself a remote mutation; persist uncertainty first.
+          attemptLock.mark('deletion_uncertain');
           await deleteConversation(page, id);
+          attemptLock.mark('finished');
         } catch (cleanupError) {
           console.error('Disposable chat cleanup failed: ' + cleanupError.message);
         }
