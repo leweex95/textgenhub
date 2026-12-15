@@ -6,8 +6,8 @@ const net = require('node:net');
 const {spawnSync}=require('node:child_process');
 const {pathToFileURL}=require('node:url');
 describe('Durable browser invocation lock', function () {
- let acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, abandonLegacyEmptyLock, dirs;
- before(async function () { ({acquireAttemptLock,inspectAttemptLock,reconcileAttemptLock,abandonLegacyEmptyLock}=await import('../src/textgenhub/webui/chatgpt/lib/attempt-lock.js')); });
+ let acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, abandonLegacyEmptyLock, abandonUncertainJournal, dirs;
+ before(async function () { ({acquireAttemptLock,inspectAttemptLock,reconcileAttemptLock,abandonLegacyEmptyLock,abandonUncertainJournal}=await import('../src/textgenhub/webui/chatgpt/lib/attempt-lock.js')); });
  beforeEach(function () { dirs=[]; });
  afterEach(function () { for(const dir of dirs)fs.rmSync(dir,{recursive:true,force:true}); });
  function makePath(){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'attempt-lock-'));dirs.push(dir);return path.join(dir,'session.lock');}
@@ -89,6 +89,39 @@ describe('Durable browser invocation lock', function () {
   fs.writeFileSync(p,'unknown');
   await assert.rejects(abandonLegacyEmptyLock(p,port,{confirmedQuiescent:true,priorRunId:'123'}));
   assert.equal(fs.readFileSync(p,'utf8'),'unknown');
+ });
+
+ it('archives an exact dead-owner uncertain journal only after explicit local confirmation',async function(){
+  const server=await testPort(),port=server.address().port;
+  await new Promise(resolve=>server.close(resolve));
+  const p=path.join(path.dirname(makePath()),'sessions.json.'+port+'.lock');
+  abandoned(p,'submission_uncertain');
+  const status=inspectAttemptLock(p);
+  assert.equal(status.state,'remote_outcome_uncertain');assert.match(status.journal_sha256,/^[a-f0-9]{64}$/);
+  const opts={confirmedQuiescent:true,priorRunId:'123',journalSha256:status.journal_sha256};
+  await assert.rejects(abandonUncertainJournal(p,port,{...opts,confirmedQuiescent:false}));
+  await assert.rejects(abandonUncertainJournal(p,port,{...opts,journalSha256:'0'.repeat(64)}));
+  assert.equal(fs.existsSync(p),true);
+  const result=await abandonUncertainJournal(p,port,opts);
+  assert.equal(result.state,'journal_abandoned');assert.equal(result.remote_completion_verified,false);
+  assert.equal(result.replay_permitted,false);assert.equal(fs.existsSync(p),false);
+  const archive=fs.readdirSync(path.dirname(p)).find(f=>f.includes('.abandoned-journal.'));
+  const evidence=JSON.parse(fs.readFileSync(path.join(path.dirname(p),archive),'utf8'));
+  assert.equal(evidence.journal_sha256,status.journal_sha256);
+  assert.equal(evidence.journal.at(-1).phase,'submission_uncertain');
+ });
+ it('refuses uncertain journal recovery while its owner or browser listener is present',async function(){
+  const server=await testPort(),port=server.address().port;
+  const p=path.join(path.dirname(makePath()),'sessions.json.'+port+'.lock');
+  abandoned(p,'submission_uncertain');
+  const opts={confirmedQuiescent:true,priorRunId:'123',journalSha256:inspectAttemptLock(p).journal_sha256};
+  try {await assert.rejects(abandonUncertainJournal(p,port,opts));}
+  finally {await new Promise(resolve=>server.close(resolve));}
+  assert.equal(fs.existsSync(p),true);
+  const q=path.join(path.dirname(makePath()),'sessions.json.'+port+'.lock');
+  const live=acquireAttemptLock(q);live.mark('submission_uncertain');
+  await assert.rejects(abandonUncertainJournal(q,port,{...opts,journalSha256:inspectAttemptLock(q).journal_sha256}));
+  assert.equal(live.releaseIfSafe(),false);assert.equal(fs.existsSync(q),true);
  });
 
 });

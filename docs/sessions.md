@@ -76,3 +76,20 @@ before removing the exact empty lock. A nonempty or unknown lock remains blocked
 It never claims remote completion, response delivery, or permission to replay.
 Keep the archive and original acceptance evidence. A subsequent run must use a
 fresh isolated runtime and new execution identity, not a retry of the old run.
+
+### Journaled uncertain requests
+
+If inspection reports `remote_outcome_uncertain`, do not use the empty legacy
+recovery command. Stop local callers, inspect and close the dedicated browser
+normally, and confirm the exact failed run is terminal. Use the SHA-256 from
+the read-only inspection (not the prompt or conversation identifier).
+
+```powershell
+node src/textgenhub/webui/chatgpt/recover-attempt-lock.js PORT --abandon-uncertain-journal-after-local-quiescence PRIOR_RUN_ID JOURNAL_SHA256
+```
+
+This only accepts a well-formed, unchanged journal with an absent local
+owner and a reservable loopback port. It preserves the exact journal in a
+durable archive, marks the original execution inconclusive, and never
+authorizes replay. Unverifiable journals remain blocked. An existing Psyche
+execution claim is separate and must also be dispositioned or isolated.
