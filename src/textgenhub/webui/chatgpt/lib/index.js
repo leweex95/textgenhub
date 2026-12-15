@@ -1,5 +1,5 @@
 import puppeteer from 'puppeteer';
-import { NoPageError, LoginRequiredError, SessionInvalidError, ScrapeError } from './errors.js';
+import { NoPageError, LoginRequiredError, SessionInvalidError, ScrapeError, SubmissionUncertainError } from './errors.js';
 import { globalLogger } from './logger.js';
 
 const CHATGPT_URL = 'https://chatgpt.com';
@@ -446,6 +446,11 @@ export async function sendPrompt(page, prompt, debug = false, timeoutSeconds = 1
     });
 
     if (stopButtonExists) {
+      // A single-attempt caller must not interfere with a previous in-flight
+      // request, or submit while its completion is unconfirmed.
+      if (maxTrials === 1) {
+        throw new SubmissionUncertainError('Previous browser request is still streaming');
+      }
       if (debug) console.log(`[DEBUG] Detected stuck streaming request (stop button present), refreshing page...`);
 
       // Try to find and click a refresh/new chat button
@@ -511,9 +516,6 @@ export async function sendPrompt(page, prompt, debug = false, timeoutSeconds = 1
     let growingCount = 0;
     const maxGrowingTime = 30; // Allow up to 30 seconds of continuous growth before considering complete
 
-    let pulseRetryCount = 0;
-    const maxPulseRetries = 2;
-
     while (!response && attempts < maxAttempts) {
       if (debug) console.log(`[DEBUG] Polling attempt ${attempts + 1}/${maxAttempts}`);
       try {
@@ -560,7 +562,7 @@ export async function sendPrompt(page, prompt, debug = false, timeoutSeconds = 1
           } else {
             console.error(`Max trials (${maxTrials}) reached. Failing...`);
             console.error("!".repeat(80) + "\n");
-            throw new Error(`ChatGPT rate limit reached and max trials (${maxTrials}) exceeded.`);
+            throw new SubmissionUncertainError('ChatGPT rate limit reached; no further submission allowed');
           }
         }
 
@@ -574,36 +576,11 @@ export async function sendPrompt(page, prompt, debug = false, timeoutSeconds = 1
           return !!lastArticle.querySelector('div.result-streaming.pulse.aria-busy');
         }, initialArticleCount);
 
-        if (pulseIndicator && attempts >= 30) {
-          // Only refresh if we've waited at least 30 seconds and no response text is appearing yet
-          const currentResponse = await scrapeResponse(page, initialArticleCount, debug);
-          const hasResponse = currentResponse && currentResponse.trim().length > 0;
-
-          if (!hasResponse) {
-            pulseRetryCount += 1;
-            if (debug) console.log(`[DEBUG] Detected stalled streaming pulse after 30s (attempt ${pulseRetryCount}/${maxPulseRetries})`);
-
-            if (pulseRetryCount > maxPulseRetries) {
-              throw new Error('ChatGPT response stalled with pulsing indicator after refresh retries.');
-            }
-
-            if (debug) console.log('[DEBUG] Refreshing page and resubmitting prompt due to stalled pulse indicator');
-            await page.reload({ waitUntil: 'networkidle2' });
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            await ensureLoggedIn(page);
-            initialArticleCount = await getArticleCount(page);
-            if (debug) console.log(`[DEBUG] Reset article count after refresh: ${initialArticleCount}`);
-
-            await prepareComposerAndSubmit(page, prompt, debug, typingSpeed);
-
-            attempts = 0;
-            lastResponseLength = 0;
-            stableCount = 0;
-            growingCount = 0;
-            continue;
-          } else {
-            if (debug) console.log(`[DEBUG] Pulse indicator present but response already started (length: ${currentResponse.length}), not refreshing`);
-          }
+        // A stalled indicator is not evidence that the remote submission failed.
+        // Never reload and resubmit an already-issued prompt. Poll until the
+        // bounded timeout; the caller must reconcile an ambiguous invocation.
+        if (pulseIndicator && attempts >= 30 && debug) {
+          console.log('[DEBUG] Streaming still active; waiting without resubmission');
         }
 
         if (debug) console.log(`[DEBUG] Calling scrapeResponse...`);
@@ -630,7 +607,7 @@ export async function sendPrompt(page, prompt, debug = false, timeoutSeconds = 1
             currentResponse.trim().includes('\n' + indicator)
           );
 
-          if (isStillLoading) {
+          if (isStillLoading || pulseIndicator) {
             if (debug) console.log(`[DEBUG] Response still loading (contains thinking/searching indicators), continuing to poll`);
             lastResponseLength = currentLength;
             stableCount = 0;
@@ -702,6 +679,7 @@ export async function sendPrompt(page, prompt, debug = false, timeoutSeconds = 1
           growingCount = 0;
         }
       } catch (error) {
+        if (error instanceof SubmissionUncertainError || error instanceof LoginRequiredError || error instanceof SessionInvalidError) throw error;
         if (debug) console.log(`[DEBUG] Scrape error caught: ${error.message}`);
         stableCount = 0;
         growingCount = 0;

@@ -90,3 +90,19 @@ describe('ChatGPT stdin prompt admission (offline)', function () {
     assert.match(r.stderr, /Use exactly one prompt input/);
   });
 });
+
+
+describe('ChatGPT single-attempt submission protection (offline)', function () {
+  this.timeout(30000);
+  it('refuses to submit into a browser with an unresolved streaming request', async function () {
+    const { sendPrompt } = await import('../src/textgenhub/webui/chatgpt/lib/index.js');
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+    try {
+      const page = await browser.newPage();
+      await page.setContent('<button id="composer-submit-button" aria-label="Stop streaming">Stop</button><textarea id="composer"></textarea>');
+      await page.evaluate(() => { window.submissions = 0; document.addEventListener('keydown', e => { if (e.key === 'Enter') window.submissions++; }); });
+      await assert.rejects(sendPrompt(page, 'synthetic', false, 1, null, null, 1), { name: 'SubmissionUncertainError' });
+      assert.equal(await page.evaluate(() => window.submissions), 0);
+    } finally { await browser.close(); }
+  });
+});
