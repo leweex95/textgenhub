@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 
 // Content-free, append-only evidence. A missing, partial or legacy record is
 // never proof that an interrupted remote operation completed. No automatic
@@ -95,9 +95,10 @@ export function inspectAttemptLock(lockPath) {
     return {state:error.code==='ENOENT'?'absent':'legacy_or_unverifiable',recovery_permitted:false};
   }
   const {last}=evidence;
-  if (!ownerGone(last.pid)) return {state:'owner_active_or_unknown',phase:last.phase,recovery_permitted:false};
+  const journal_sha256 = createHash('sha256').update(evidence.bytes,'utf8').digest('hex');
+  if (!ownerGone(last.pid)) return {state:'owner_active_or_unknown',phase:last.phase,journal_sha256,recovery_permitted:false};
   const safe=['acquired','finished'].includes(last.phase);
-  return {state:safe?'locally_reconcilable':'remote_outcome_uncertain',phase:last.phase,recovery_permitted:safe};
+  return {state:safe?'locally_reconcilable':'remote_outcome_uncertain',phase:last.phase,journal_sha256,recovery_permitted:safe};
 }
 
 // Serialize recoverers independently of the original exclusive session lock.
@@ -172,6 +173,49 @@ export async function abandonLegacyEmptyLock(lockPath, port, {confirmedQuiescent
         current.dev!==original.dev || current.mtimeMs!==original.mtimeMs) throw new Error('Lock changed');
     fs.unlinkSync(lockPath);
     return {state:'legacy_abandoned',...record};
+  } finally {
+    try {if (guardFd!==undefined) {fs.closeSync(guardFd);fs.unlinkSync(guard);}}
+    finally {await new Promise(resolve=>server.close(resolve));}
+  }
+}
+
+/** Explicit local disposition of a well-formed abandoned uncertain journal.
+ * No browser operation or replay. An operator must independently establish
+ * quiescence and select the exact previously inspected journal digest.
+ */
+export async function abandonUncertainJournal(lockPath, port, {confirmedQuiescent=false, priorRunId, journalSha256}={}) {
+  if (confirmedQuiescent !== true || !/^[0-9]{1,20}$/.test(priorRunId ?? '') ||
+      !/^[a-f0-9]{64}$/.test(journalSha256 ?? '') ||
+      !Number.isInteger(port) || port<1 || port>65535 ||
+      !lockPath.endsWith('sessions.json.'+port+'.lock')) throw new Error('Explicit local abandonment required');
+  if (!fs.lstatSync(path.dirname(lockPath)).isDirectory()) throw new Error('Invalid session directory');
+  const server=net.createServer(socket=>socket.destroy());
+  await new Promise((resolve,reject)=>{
+    server.once('error',reject);
+    server.listen({host:'127.0.0.1',port,exclusive:true},resolve);
+  });
+  let guardFd;
+  const guard=lockPath+'.recovery';
+  try {
+    guardFd=fs.openSync(guard,'wx',0o600);
+    const original=readEvidence(lockPath);
+    const {last}=original;
+    if (!ownerGone(last.pid) || !['submission_uncertain','response_observed','deletion_uncertain'].includes(last.phase) ||
+        createHash('sha256').update(original.bytes,'utf8').digest('hex')!==journalSha256) throw new Error('Journal identity or ownership not established');
+    const archive=lockPath+'.abandoned-journal.'+last.owner+'.json';
+    const record={schema_version:1,prior_run_id:priorRunId,journal_sha256:journalSha256,
+      phase:last.phase,recorded_ms:Date.now(),operator_confirmed_local_quiescence:true,
+      loopback_port_reserved:true,disposition:'abandoned_inconclusive',
+      remote_completion_verified:false,response_delivery_verified:false,replay_permitted:false};
+    const payload={...record,journal:original.bytes.trim().split('\n').map(JSON.parse)};
+    const fd=fs.openSync(archive,'wx',0o600);
+    try {fs.writeFileSync(fd,JSON.stringify(payload)+'\n',{encoding:'utf8'});fs.fsyncSync(fd);}
+    finally {fs.closeSync(fd);}
+    const current=readEvidence(lockPath);
+    if (current.stat.ino!==original.stat.ino || current.stat.dev!==original.stat.dev ||
+        current.bytes!==original.bytes || !ownerGone(last.pid)) throw new Error('Lock changed');
+    fs.unlinkSync(lockPath);
+    return {state:'journal_abandoned',...record};
   } finally {
     try {if (guardFd!==undefined) {fs.closeSync(guardFd);fs.unlinkSync(guard);}}
     finally {await new Promise(resolve=>server.close(resolve));}
