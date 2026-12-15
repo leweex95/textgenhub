@@ -25,3 +25,11 @@ export class SessionInvalidError extends Error {
     this.name = 'SessionInvalidError';
   }
 }
+
+// The previous submission may have reached the service; do not replay it.
+export class SubmissionUncertainError extends Error {
+  constructor(message = 'Browser submission outcome is uncertain') {
+    super(message);
+    this.name = 'SubmissionUncertainError';
+  }
+}
