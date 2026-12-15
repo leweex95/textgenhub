@@ -45,6 +45,9 @@ def _chatgpt_failure(stdout, returncode):
     )
 
 
+SINGLE_ATTEMPT_TRANSPORT_GRACE_SECONDS = 120
+
+
 class SimpleProvider:
     """Simple base class for all text generation providers"""
 
@@ -141,7 +144,27 @@ class SimpleProvider:
                                       stderr=subprocess.STDOUT, cwd=self.cli_script.parent) as proc:
                     if proc.stdout is None:
                         raise BrowserRequestError("Subprocess stdout is None")
-                    raw_bytes, _ = proc.communicate(input=prompt.encode("utf-8") if prompt is not None else None)
+                    request_bytes = prompt.encode("utf-8") if prompt is not None else None
+                    if max_trials == 1:
+                        # Browser polling has its own generation deadline.
+                        # Allow bounded startup/deletion overhead, then terminate
+                        # only the CLI. Its durable uncertain journal must remain;
+                        # this is not proof of remote cancellation or permission
+                        # to retry. Do not print potentially private subprocess output.
+                        try:
+                            raw_bytes, _ = proc.communicate(
+                                input=request_bytes, timeout=timeout + SINGLE_ATTEMPT_TRANSPORT_GRACE_SECONDS)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            try:
+                                proc.communicate(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                pass
+                            raise BrowserRequestError(
+                                "Single-attempt browser transport deadline exceeded; outcome uncertain; do not replay",
+                                stage="unknown", failure_class="timeout") from None
+                    else:
+                        raw_bytes, _ = proc.communicate(input=request_bytes)
                     stdout_text = raw_bytes.decode("utf-8", errors="replace")
             except OSError:
                 raise BrowserRequestError("Browser subprocess launch failed", stage="session",
