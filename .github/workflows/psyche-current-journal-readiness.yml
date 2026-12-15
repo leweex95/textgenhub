@@ -1,0 +1,54 @@
+name: Read-only current browser journal readiness
+on:
+  push:
+    branches:
+      - 'acceptance/m9-post-denial-inspection-49640045843'
+    paths:
+      - '.github/workflows/psyche-current-journal-readiness.yml'
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-live-integration
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.repository == 'leweex95/textgenhub' && github.run_attempt == 1
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '8739141340fae6666424e2d2aed0f18e846f825d'
+          path: journal-inspection-${{ github.run_id }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Inspect retained metadata without modifying any locks
+        working-directory: journal-inspection-${{ github.run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted required' }
+          if ((git rev-parse HEAD) -cne '8739141340fae6666424e2d2aed0f18e846f825d') { throw 'Unexpected inspection source' }
+          $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
+          $locks=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force -ErrorAction Stop)
+          $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+          $filter="(Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'node.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe') AND (CommandLine LIKE '%m9-psyche-49640045843%' OR CommandLine LIKE '%m9-textgenhub-49640045843%' OR CommandLine LIKE '%psyche-m9-49640045843%')"
+          $workers=@(Get-CimInstance -ClassName Win32_Process -Filter $filter | Select-Object -ExpandProperty ProcessId | Where-Object { $_ -ne $PID })
+          $statuses=@()
+          $guardPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json.9223.lock.recovery')
+          $archiveCount=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.9223.lock.abandoned-journal.*.json' -File -ErrorAction Stop).Count
+          foreach($lock in $locks){
+            if ($lock.Name -cmatch '^sessions\.json\.([0-9]{1,5})\.lock$') {
+              $port=[int]$Matches[1]
+              $result=& node src/textgenhub/webui/chatgpt/recover-attempt-lock.js $port
+              try {$s=$result | ConvertFrom-Json; $statuses += [ordered]@{port=$port;length_bytes=$lock.Length;listener_count=@($listeners|Where-Object {$_.LocalPort -eq $port}).Count;state=$s.state;phase=$s.phase;journal_sha256=$s.journal_sha256;recovery_permitted=$s.recovery_permitted}} catch {$statuses+=@{state='unverifiable'}}
+            } else {$statuses+=@{state='unverifiable'}}
+          }
+          $claim=Join-Path $env:GITHUB_WORKSPACE 'm9-psyche-49640045843/evals/results/n8n-live-safety/active.json'
+          [ordered]@{prior_ci_run=49640045843;isolated_worker_count=$workers.Count;session_lock_count=$locks.Count;lock_statuses=$statuses;recovery_guard_present=$guardPresent;abandonment_archive_count=$archiveCount;prior_claim_present=(Test-Path -LiteralPath $claim -PathType Leaf);admission_ready=($workers.Count -eq 0 -and $locks.Count -eq 0);provider_calls=0;replay_permitted=$false} | ConvertTo-Json -Depth 5 -Compress
+          # Successful inspection is not a successful live-admission gate.
+          exit 0
