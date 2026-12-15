@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { acquireAttemptLock } from './lib/attempt-lock.js';
+import { classifyBrowserFailure } from './lib/errors.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, sendPrompt, deleteConversation } from './lib/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -595,9 +596,7 @@ function parseArgs() {
       }
     }
     if (!raw && format === 'json') {
-      const failureClass = error.name === 'TimeoutError' ? 'timeout' :
-        error.name === 'LoginRequiredError' || error.name === 'SessionInvalidError' ? 'request_rejected' :
-        error.name === 'ScrapeError' ? 'malformed_response' : 'unknown';
+      const failureClass = classifyBrowserFailure(error);
       console.error(JSON.stringify({ event: 'error', stage, failure_class: failureClass, ...(debug ? { message: error.message, stack: error.stack } : {}) }));
     } else if (!raw) {
       console.error(`Error: ${error.message}`);

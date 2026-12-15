@@ -1,5 +1,5 @@
 import puppeteer from 'puppeteer';
-import { NoPageError, LoginRequiredError, SessionInvalidError, ScrapeError, SubmissionUncertainError } from './errors.js';
+import { NoPageError, LoginRequiredError, SessionInvalidError, ScrapeError, SubmissionUncertainError, ResponseTimeoutError } from './errors.js';
 import { globalLogger } from './logger.js';
 
 const CHATGPT_URL = 'https://chatgpt.com';
@@ -509,14 +509,15 @@ export async function sendPrompt(page, prompt, debug = false, timeoutSeconds = 1
     let response = null;
     let attempts = 0;
     let trialCount = 0;
-    const maxAttempts = timeoutSeconds; // Configurable timeout in seconds
+    const maxAttempts = timeoutSeconds;
+    let deadline = Date.now() + timeoutSeconds * 1000;
     let lastResponseLength = 0;
     let stableCount = 0;
     const maxStableCount = 3; // Quit if response length doesn't change for 3 consecutive polls
     let growingCount = 0;
     const maxGrowingTime = 30; // Allow up to 30 seconds of continuous growth before considering complete
 
-    while (!response && attempts < maxAttempts) {
+    while (!response && attempts < maxAttempts && Date.now() < deadline) {
       if (debug) console.log(`[DEBUG] Polling attempt ${attempts + 1}/${maxAttempts}`);
       try {
         // Check for rate limit
@@ -555,6 +556,7 @@ export async function sendPrompt(page, prompt, debug = false, timeoutSeconds = 1
 
             // Reset polling counters for the new attempt
             attempts = 0;
+            deadline = Date.now() + timeoutSeconds * 1000;
             lastResponseLength = 0;
             stableCount = 0;
             growingCount = 0;
@@ -690,11 +692,7 @@ export async function sendPrompt(page, prompt, debug = false, timeoutSeconds = 1
     }
 
     if (!response) {
-      const errorMsg = `TIMEOUT: ChatGPT response took longer than ${timeoutSeconds} seconds to complete. ` +
-        `This usually means the response is very long or ChatGPT is slow. ` +
-        `Try increasing the timeout with --timeout ${Math.max(timeoutSeconds + 60, 180)} (or higher) and retry. ` +
-        `Current timeout was: ${timeoutSeconds}s`;
-      throw new ScrapeError(errorMsg);
+      throw new ResponseTimeoutError();
     }
 
     globalLogger.responseReceived(response);
