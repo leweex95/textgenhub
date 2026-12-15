@@ -5,14 +5,12 @@ import shutil
 
 
 def _ensure_node_deps():
-    if not shutil.which("npm"):
-        raise RuntimeError("npm is not installed or not in PATH")
-
     root = Path(__file__).parent
-    node_modules = root / "node_modules"
 
     # Install Node deps for core src/textgenhub
-    if not node_modules.exists():
+    if not any((parent / "node_modules" / "puppeteer" / "package.json").is_file() for parent in (root, *root.parents)):
+        if not shutil.which("npm"):
+            raise RuntimeError("npm is not installed or not in PATH")
         try:
             # On Windows, npm sometimes needs shell=True
             use_shell = sys.platform == "win32"
@@ -23,21 +21,7 @@ def _ensure_node_deps():
             raise
 
 
-# Automatically install Node dependencies on first import
-_ensure_node_deps()
+# v2 public entry points are provider namespaces, not flat aliases.
+from . import webui, api, local
 
-# Import providers to make them available at package level
-try:
-    from . import chatgpt  # noqa: F401
-    from . import deepseek  # noqa: F401
-    from . import perplexity  # noqa: F401
-
-    # Import classes
-    from .chatgpt import ChatGPT  # noqa: F401
-    from .deepseek import DeepSeek  # noqa: F401
-    from .perplexity import Perplexity  # noqa: F401
-
-    __all__ = ["chatgpt", "deepseek", "perplexity", "ChatGPT", "DeepSeek", "Perplexity"]
-except ImportError as e:
-    print(f"Warning: Could not import some providers: {e}", file=sys.stderr)
-    __all__ = []
+__all__ = ["webui", "api", "local"]
