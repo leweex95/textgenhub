@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import path from 'node:path';
-import { inspectAttemptLock, reconcileAttemptLock, abandonLegacyEmptyLock, abandonUncertainJournal } from './lib/attempt-lock.js';
+import { inspectAttemptLock, reconcileAttemptLock, abandonLegacyEmptyLock, abandonUncertainJournal, recoveryDenialReason } from './lib/attempt-lock.js';
 
 // No session config, browser navigation, credentials or conversation content.
 const args=process.argv.slice(2);
@@ -21,7 +21,7 @@ try {
   const result=abandonJournal?await abandonUncertainJournal(lock,Number(port),{confirmedQuiescent:true,priorRunId:args[2],journalSha256:args[3]}):abandon?await abandonLegacyEmptyLock(lock,Number(port),{confirmedQuiescent:true,priorRunId:args[2]}):recover?reconcileAttemptLock(lock):inspectAttemptLock(lock);
   console.log(JSON.stringify(result));
   if (result.state!=='absent'&&result.state!=='reconciled'&&result.state!=='legacy_abandoned'&&result.state!=='journal_abandoned'&&!result.recovery_permitted)process.exitCode=1;
-} catch {
-  console.error(JSON.stringify({state:'recovery_denied_or_unavailable',replay_permitted:false}));
+} catch (error) {
+  console.error(JSON.stringify({state:'recovery_denied_or_unavailable',reason:recoveryDenialReason(error),replay_permitted:false}));
   process.exitCode=1;
 }

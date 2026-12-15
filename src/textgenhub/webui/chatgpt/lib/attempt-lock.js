@@ -183,37 +183,60 @@ export async function abandonLegacyEmptyLock(lockPath, port, {confirmedQuiescent
  * No browser operation or replay. An operator must independently establish
  * quiescence and select the exact previously inspected journal digest.
  */
+export class RecoveryDeniedError extends Error {
+  constructor(reason) {
+    super('Browser recovery denied');
+    this.name='RecoveryDeniedError';
+    this.reason=reason;
+  }
+}
+
+// Only fixed codes emitted; no raw messages, local paths or journal content.
+export function recoveryDenialReason(error) {
+  const allowed=new Set(['invalid_confirmation_or_identity','invalid_session_directory',
+    'debug_port_in_use','debug_port_unavailable','recovery_guard_present','recovery_guard_unavailable',
+    'journal_absent','journal_unverifiable','owner_active_or_unknown','phase_not_uncertain',
+    'journal_digest_mismatch','archive_already_exists','archive_unavailable','journal_changed']);
+  return error instanceof RecoveryDeniedError && allowed.has(error.reason) ? error.reason : 'unavailable';
+}
+
 export async function abandonUncertainJournal(lockPath, port, {confirmedQuiescent=false, priorRunId, journalSha256}={}) {
   if (confirmedQuiescent !== true || !/^[0-9]{1,20}$/.test(priorRunId ?? '') ||
       !/^[a-f0-9]{64}$/.test(journalSha256 ?? '') ||
       !Number.isInteger(port) || port<1 || port>65535 ||
-      !lockPath.endsWith('sessions.json.'+port+'.lock')) throw new Error('Explicit local abandonment required');
-  if (!fs.lstatSync(path.dirname(lockPath)).isDirectory()) throw new Error('Invalid session directory');
+      !lockPath.endsWith('sessions.json.'+port+'.lock')) throw new RecoveryDeniedError('invalid_confirmation_or_identity');
+  if (!fs.lstatSync(path.dirname(lockPath)).isDirectory()) throw new RecoveryDeniedError('invalid_session_directory');
   const server=net.createServer(socket=>socket.destroy());
   await new Promise((resolve,reject)=>{
-    server.once('error',reject);
+    server.once('error',error=>reject(new RecoveryDeniedError(error.code==='EADDRINUSE'?'debug_port_in_use':'debug_port_unavailable')));
     server.listen({host:'127.0.0.1',port,exclusive:true},resolve);
   });
   let guardFd;
   const guard=lockPath+'.recovery';
   try {
-    guardFd=fs.openSync(guard,'wx',0o600);
-    const original=readEvidence(lockPath);
+    try {guardFd=fs.openSync(guard,'wx',0o600);}
+    catch(error){throw new RecoveryDeniedError(error.code==='EEXIST'?'recovery_guard_present':'recovery_guard_unavailable');}
+    let original;
+    try {original=readEvidence(lockPath);}
+    catch(error){throw new RecoveryDeniedError(error.code==='ENOENT'?'journal_absent':'journal_unverifiable');}
     const {last}=original;
-    if (!ownerGone(last.pid) || !['submission_uncertain','response_observed','deletion_uncertain'].includes(last.phase) ||
-        createHash('sha256').update(original.bytes,'utf8').digest('hex')!==journalSha256) throw new Error('Journal identity or ownership not established');
+    if (!ownerGone(last.pid)) throw new RecoveryDeniedError('owner_active_or_unknown');
+    if (!['submission_uncertain','response_observed','deletion_uncertain'].includes(last.phase)) throw new RecoveryDeniedError('phase_not_uncertain');
+    if (createHash('sha256').update(original.bytes,'utf8').digest('hex')!==journalSha256) throw new RecoveryDeniedError('journal_digest_mismatch');
     const archive=lockPath+'.abandoned-journal.'+last.owner+'.json';
     const record={schema_version:1,prior_run_id:priorRunId,journal_sha256:journalSha256,
       phase:last.phase,recorded_ms:Date.now(),operator_confirmed_local_quiescence:true,
       loopback_port_reserved:true,disposition:'abandoned_inconclusive',
       remote_completion_verified:false,response_delivery_verified:false,replay_permitted:false};
     const payload={...record,journal:original.bytes.trim().split('\n').map(JSON.parse)};
-    const fd=fs.openSync(archive,'wx',0o600);
+    let fd;
+    try {fd=fs.openSync(archive,'wx',0o600);}
+    catch(error){throw new RecoveryDeniedError(error.code==='EEXIST'?'archive_already_exists':'archive_unavailable');}
     try {fs.writeFileSync(fd,JSON.stringify(payload)+'\n',{encoding:'utf8'});fs.fsyncSync(fd);}
     finally {fs.closeSync(fd);}
     const current=readEvidence(lockPath);
     if (current.stat.ino!==original.stat.ino || current.stat.dev!==original.stat.dev ||
-        current.bytes!==original.bytes || !ownerGone(last.pid)) throw new Error('Lock changed');
+        current.bytes!==original.bytes || !ownerGone(last.pid)) throw new RecoveryDeniedError('journal_changed');
     fs.unlinkSync(lockPath);
     return {state:'journal_abandoned',...record};
   } finally {
