@@ -1,0 +1,121 @@
+name: Psyche isolated browser acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      run_live:
+        description: Explicitly authorize a new isolated synthetic acceptance, only after prior run is reconciled
+        type: boolean
+        default: false
+      prior_run_reconciled:
+        description: Operator confirmed original interrupted run abandoned, browser idle, and no uncertain invocation replay
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-live-integration
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout exact recovery-capable candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '3d4479a93064e9bf7438a17172c1983ab0465682'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read-only readiness evidence
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
+          if ((git rev-parse HEAD) -cne '3d4479a93064e9bf7438a17172c1983ab0465682') { throw 'Unexpected candidate' }
+          $dir = Join-Path $env:LOCALAPPDATA 'textgenhub'
+          $sessionPresent = Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
+          $locks = if (Test-Path -LiteralPath $dir -PathType Container) { @(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force -ErrorAction Stop) } else { @() }
+          $filter = "(Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'node.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe') AND (CommandLine LIKE '%m9-psyche-48630852013%' OR CommandLine LIKE '%m9-textgenhub-48630852013%' OR CommandLine LIKE '%psyche-m9-48630852013%')"
+          $workers = @(Get-CimInstance -ClassName Win32_Process -Filter $filter | Select-Object -ExpandProperty ProcessId | Where-Object { $_ -ne $PID })
+          $statuses = @()
+          foreach ($lock in $locks) {
+            if ($lock.Name -cmatch '^sessions\.json\.([0-9]{1,5})\.lock$') {
+              $result = & node src/textgenhub/webui/chatgpt/recover-attempt-lock.js $Matches[1] 2>$null
+              try { $parsed = $result | ConvertFrom-Json; $statuses += [ordered]@{state=$parsed.state;phase=$parsed.phase;recovery_permitted=$parsed.recovery_permitted} } catch { $statuses += @{state='unverifiable'} }
+            } else { $statuses += @{state='unverifiable'} }
+          }
+          $report = [ordered]@{schema_version=1;prior_run=48630852013;isolated_worker_count=$workers.Count;session_file_exists=$sessionPresent;session_lock_count=$locks.Count;lock_statuses=$statuses;provider_calls=0;remote_completion_verified=$false;replay_permitted=$false}
+          $report | ConvertTo-Json -Depth 5 -Compress | Tee-Object -FilePath "$env:RUNNER_TEMP/psyche-browser-preflight.json"
+          if (-not $sessionPresent -or $workers.Count -ne 0 -or $locks.Count -ne 0) { throw 'Host admission blocked; preserve evidence and resolve original run first' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-acceptance-preflight
+          path: ${{ runner.temp }}/psyche-browser-preflight.json
+          if-no-files-found: warn
+          retention-days: 7
+  acceptance:
+    needs: preflight
+    if: inputs.run_live && inputs.prior_run_reconciled && github.run_attempt == 1
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: powershell
+    env:
+      PSYCHE_AUTHORIZED_RUNNER_ACCEPTANCE: '1'
+      PSYCHE_N8N_LIVE: '0'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '3d4479a93064e9bf7438a17172c1983ab0465682'
+          path: m9-textgenhub-${{ github.run_id }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: leweex95/psyche
+          ref: '1d3b3db840110e4529d04f03133799a7bc8a2a79'
+          path: m9-psyche-${{ github.run_id }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Recheck admission and install isolated runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
+          if ((git -C "m9-textgenhub-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '3d4479a93064e9bf7438a17172c1983ab0465682') { throw 'Unexpected TextGenHub source' }
+          if ((git -C "m9-psyche-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '1d3b3db840110e4529d04f03133799a7bc8a2a79') { throw 'Unexpected Psyche source' }
+          $dir = Join-Path $env:LOCALAPPDATA 'textgenhub'
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf) -or @(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force).Count -ne 0) { throw 'Host admission changed; no execution' }
+          $runtime = Join-Path $env:RUNNER_TEMP "psyche-m9-$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $runtime) { throw 'Fresh runtime required; do not replay' }
+          New-Item -ItemType Directory -Path $runtime | Out-Null
+          python -m venv (Join-Path $runtime 'venv')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $runtime 'venv/Scripts/python.exe'
+          & $python -m pip install -e "./m9-textgenhub-$env:GITHUB_RUN_ID" -e "./m9-psyche-$env:GITHUB_RUN_ID[embeddings]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location "m9-textgenhub-$env:GITHUB_RUN_ID"
+          try { npm.cmd ci --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Pop-Location }
+          npm.cmd install --prefix (Join-Path $runtime 'n8n') --no-audit --no-fund n8n@2.8.4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Genuine synthetic native acceptance without paid API
+        working-directory: m9-psyche-${{ github.run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = Join-Path $env:RUNNER_TEMP "psyche-m9-$env:GITHUB_RUN_ID"
+          $python = Join-Path $runtime 'venv/Scripts/python.exe'
+          $n8n = Join-Path $runtime 'n8n/node_modules/n8n/bin/n8n'
+          & $python tests/integration/n8n_direct_smoke.py --n8n-cli $n8n --self-hosted-textgenhub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
