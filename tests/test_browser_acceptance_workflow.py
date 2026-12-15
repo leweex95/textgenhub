@@ -19,3 +19,14 @@ def test_reusable_acceptance_admission_blocks_are_identical():
     assert "if: inputs.run_live && inputs.prior_run_reconciled && github.run_attempt == 1" in text
     assert "  workflow_dispatch:" in text
     assert "  push:" not in text and "  pull_request:" not in text
+
+
+def test_acceptance_uses_supported_node_and_fresh_cached_install():
+    path = Path(__file__).resolve().parents[1] / ".github/workflows/psyche-browser-acceptance.yml"
+    text = path.read_text(encoding="utf-8").split("  acceptance:", 1)[1]
+    assert "node-version: '22'" in text
+    assert "npm.cmd ci --prefer-offline --no-audit --no-fund" in text
+    assert "npm.cmd install --prefix (Join-Path $runtime 'n8n') --prefer-offline --no-audit --no-fund n8n@2.8.4" in text
+    assert "Fresh runtime required; do not replay" in text
+    assert "n8n CLI version 2.8.4 verified before acceptance" in text
+    assert text.index("n8n CLI version 2.8.4 verified before acceptance") < text.index("Genuine synthetic native acceptance without paid API")
