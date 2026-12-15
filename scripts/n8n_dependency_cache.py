@@ -89,7 +89,7 @@ def cache_key(identity: dict) -> str:
                                      sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def prepare(root: Path, identity: dict, install, verify):
+def prepare(root: Path, identity: dict, install, verify, *, expect_hit=False):
     """Populate once; validate all bytes before reuse. No runtime database reuse."""
     root.mkdir(parents=True, exist_ok=True)
     regular(root, directory=True)
@@ -104,6 +104,7 @@ def prepare(root: Path, identity: dict, install, verify):
     started = time.monotonic()
     try:
         hit = entry.exists() or entry.is_symlink()
+        require(hit or not expect_hit, "expected_verified_cache_missing")
         if hit:
             regular(entry, directory=True)
             require(set(p.name for p in entry.iterdir()) == {"deps", "manifest.json"},
@@ -192,11 +193,13 @@ def main():
     def install(deps):
         with tempfile.TemporaryDirectory(prefix="psyche-npm-config-") as tmp:
             config = Path(tmp) / "npmrc"
+            global_config = Path(tmp) / "global-npmrc"
             config.write_text("", encoding="utf-8")
+            global_config.write_text("", encoding="utf-8")
             subprocess.run([npm, "install", "--prefix", str(deps), "--save-exact", "--package-lock=true",
                             "--prefer-offline", "--no-audit", "--no-fund",
                             "--registry=https://registry.npmjs.org/", "--userconfig", str(config),
-                            "--globalconfig", str(config), "n8n@" + VERSION],
+                            "--globalconfig", str(global_config), "n8n@" + VERSION],
                            env=env, check=True, timeout=1800)
 
     def verify(cli):
@@ -207,7 +210,8 @@ def main():
                                     capture_output=True, check=True, timeout=90)
             require(VERSION.encode() in result.stdout.splitlines(), "cache_cli_version_unverified")
 
-    cli, report = prepare(tool_root / "psyche-n8n-dependencies-v1", identity, install, verify)
+    cli, report = prepare(tool_root / "psyche-n8n-dependencies-v1", identity, install, verify,
+                          expect_hit=os.environ.get("PSYCHE_CACHE_EXPECT_HIT") == "1")
     print(json.dumps(report, sort_keys=True), flush=True)
     require("\n" not in str(cli) and "\r" not in str(cli), "invalid_cli_path")
     with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as stream:

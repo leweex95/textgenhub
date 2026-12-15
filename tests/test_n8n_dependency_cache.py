@@ -1,8 +1,13 @@
+import importlib.util
 from pathlib import Path
 
 import pytest
 
-from scripts import n8n_dependency_cache as cache
+SPEC = importlib.util.spec_from_file_location(
+    "n8n_dependency_cache", Path(__file__).resolve().parents[1] / "scripts/n8n_dependency_cache.py"
+)
+cache = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(cache)
 
 
 def setup_fake(deps):
@@ -74,3 +79,8 @@ def test_cli_probe_modification_blocks_publication(tmp_path):
     with pytest.raises(RuntimeError, match="cache_changed_by_probe"):
         cache.prepare(tmp_path, {}, setup_fake, modify)
     assert not (tmp_path / cache.cache_key({})).exists()
+
+
+def test_expected_warm_cache_cannot_trigger_install(tmp_path):
+    with pytest.raises(RuntimeError, match="expected_verified_cache_missing"):
+        cache.prepare(tmp_path, {}, lambda _: pytest.fail("unexpected install"), verify_fake, expect_hit=True)
