@@ -1,0 +1,47 @@
+name: Verified n8n dependency-cache cold and warm benchmark (no provider)
+on:
+  push:
+    branches:
+      - 'acceptance/n8n-cache-benchmark'
+    paths:
+      - '.github/workflows/psyche-n8n-cache-benchmark.yml'
+      - 'scripts/n8n_dependency_cache.py'
+      - 'scripts/n8n_startup_probe.py'
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-live-integration
+  cancel-in-progress: false
+jobs:
+  benchmark:
+    if: github.repository == 'leweex95/textgenhub' && github.ref == 'refs/heads/acceptance/n8n-cache-benchmark' && github.run_attempt == 1
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 55
+    env:
+      PSYCHE_N8N_LIVE: '0'
+      PSYCHE_N8N_TEXTGENHUB: '0'
+      PSYCHE_N8N_TEXTGENHUB_UNATTENDED: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Cold or previously verified dependency preparation
+        run: python scripts/n8n_dependency_cache.py
+      - name: First fresh isolated startup (no provider)
+        env:
+          PSYCHE_CACHE_PHASE: first
+        run: python scripts/n8n_startup_probe.py
+      - name: Warm verified dependency preparation (no reinstall allowed)
+        env:
+          PSYCHE_CACHE_EXPECT_HIT: '1'
+        run: python scripts/n8n_dependency_cache.py
+      - name: Second fresh isolated startup (no provider)
+        env:
+          PSYCHE_CACHE_PHASE: warm
+        run: python scripts/n8n_startup_probe.py
