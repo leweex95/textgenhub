@@ -106,3 +106,16 @@ describe('ChatGPT single-attempt submission protection (offline)', function () {
     } finally { await browser.close(); }
   });
 });
+
+describe('Content-free browser failure classification', function () {
+  it('distinguishes response deadline, malformed output, transport and rejection', async function () {
+    const {classifyBrowserFailure, ResponseTimeoutError, ScrapeError, SubmissionUncertainError, LoginRequiredError}=await import('../src/textgenhub/webui/chatgpt/lib/errors.js');
+    assert.equal(classifyBrowserFailure(new ResponseTimeoutError()),'timeout');
+    assert.equal(classifyBrowserFailure(new ScrapeError()),'malformed_response');
+    assert.equal(classifyBrowserFailure(new LoginRequiredError()),'request_rejected');
+    assert.equal(classifyBrowserFailure({name:'TargetCloseError',message:'private'}),'transport');
+    assert.equal(classifyBrowserFailure(new SubmissionUncertainError()),'unknown');
+    assert.equal(classifyBrowserFailure(new Error('private')),'unknown');
+    assert.match(new ResponseTimeoutError().message,/do not replay/);
+  });
+});
