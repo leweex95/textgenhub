@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 // Content-free, append-only evidence. A missing, partial or legacy record is
@@ -131,5 +133,47 @@ export function reconcileAttemptLock(lockPath) {
     fs.closeSync(guardFd);
     // No other recoverer can acquire this path until we release it.
     fs.unlinkSync(guard);
+  }
+}
+
+/** Operator-only abandonment of a historical empty lock. This does not
+ * establish remote completion. It must not be used by unattended schedulers.
+ * The operator must stop all local callers and close the dedicated browser
+ * first; holding the configured loopback port prevents a concurrent listener
+ * during the evidence-preserving disposition.
+ */
+export async function abandonLegacyEmptyLock(lockPath, port, {confirmedQuiescent=false, priorRunId}={}) {
+  if (confirmedQuiescent !== true || !/^[0-9]{1,20}$/.test(priorRunId ?? '') ||
+      !Number.isInteger(port) || port<1 || port>65535 ||
+      !lockPath.endsWith('sessions.json.'+port+'.lock')) throw new Error('Explicit local abandonment required');
+  if (!fs.lstatSync(path.dirname(lockPath)).isDirectory()) throw new Error('Invalid session directory');
+  const server=net.createServer(socket=>socket.destroy());
+  await new Promise((resolve,reject)=>{
+    server.once('error',reject);
+    server.listen({host:'127.0.0.1',port,exclusive:true},resolve);
+  });
+  let guardFd;
+  const guard=lockPath+'.recovery';
+  try {
+    guardFd=fs.openSync(guard,'wx',0o600);
+    const original=fs.lstatSync(lockPath);
+    if (!original.isFile() || original.size!==0) throw new Error('Not a legacy empty lock');
+    const archive=lockPath+'.abandoned.'+randomUUID()+'.json';
+    const record={schema_version:1,prior_run_id:priorRunId,legacy_lock_bytes:0,
+      original_mtime_ms:Math.trunc(original.mtimeMs),recorded_ms:Date.now(),
+      operator_confirmed_local_quiescence:true,loopback_port_reserved:true,
+      disposition:'abandoned_inconclusive',remote_completion_verified:false,
+      response_delivery_verified:false,replay_permitted:false};
+    const fd=fs.openSync(archive,'wx',0o600);
+    try {fs.writeFileSync(fd,JSON.stringify(record)+'\n',{encoding:'utf8'});fs.fsyncSync(fd);}
+    finally {fs.closeSync(fd);}
+    const current=fs.lstatSync(lockPath);
+    if (!current.isFile() || current.size!==0 || current.ino!==original.ino ||
+        current.dev!==original.dev || current.mtimeMs!==original.mtimeMs) throw new Error('Lock changed');
+    fs.unlinkSync(lockPath);
+    return {state:'legacy_abandoned',...record};
+  } finally {
+    try {if (guardFd!==undefined) {fs.closeSync(guardFd);fs.unlinkSync(guard);}}
+    finally {await new Promise(resolve=>server.close(resolve));}
   }
 }

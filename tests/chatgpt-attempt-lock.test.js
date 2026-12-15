@@ -2,11 +2,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const net = require('node:net');
 const {spawnSync}=require('node:child_process');
 const {pathToFileURL}=require('node:url');
 describe('Durable browser invocation lock', function () {
- let acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, dirs;
- before(async function () { ({acquireAttemptLock,inspectAttemptLock,reconcileAttemptLock}=await import('../src/textgenhub/webui/chatgpt/lib/attempt-lock.js')); });
+ let acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, abandonLegacyEmptyLock, dirs;
+ before(async function () { ({acquireAttemptLock,inspectAttemptLock,reconcileAttemptLock,abandonLegacyEmptyLock}=await import('../src/textgenhub/webui/chatgpt/lib/attempt-lock.js')); });
  beforeEach(function () { dirs=[]; });
  afterEach(function () { for(const dir of dirs)fs.rmSync(dir,{recursive:true,force:true}); });
  function makePath(){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'attempt-lock-'));dirs.push(dir);return path.join(dir,'session.lock');}
@@ -58,6 +59,36 @@ describe('Durable browser invocation lock', function () {
    const r=makePath();fs.writeFileSync(r,data);assert.equal(inspectAttemptLock(r).recovery_permitted,false);
    assert.throws(()=>reconcileAttemptLock(r));assert.equal(fs.readFileSync(r,'utf8'),data);
   }
+ });
+
+ async function testPort(){
+  const server=net.createServer();
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+  return server;
+ }
+ it('requires local attestation and archives only an empty legacy lock',async function(){
+  const server=await testPort(),port=server.address().port;
+  await new Promise(resolve=>server.close(resolve));
+  const p=path.join(path.dirname(makePath()),'sessions.json.'+port+'.lock');
+  fs.writeFileSync(p,'');
+  await assert.rejects(abandonLegacyEmptyLock(p,port,{priorRunId:'123'}));
+  assert.equal(fs.existsSync(p),true);
+  const report=await abandonLegacyEmptyLock(p,port,{confirmedQuiescent:true,priorRunId:'123'});
+  assert.equal(report.state,'legacy_abandoned');assert.equal(report.remote_completion_verified,false);
+  assert.equal(report.replay_permitted,false);assert.equal(fs.existsSync(p),false);
+  const archive=fs.readdirSync(path.dirname(p)).find(f=>f.includes('.abandoned.'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(path.dirname(p),archive),'utf8')).prior_run_id,'123');
+ });
+ it('refuses active debug listener and nonempty journal without modifying lock',async function(){
+  const server=await testPort(),port=server.address().port;
+  const p=path.join(path.dirname(makePath()),'sessions.json.'+port+'.lock');
+  fs.writeFileSync(p,'');
+  try {await assert.rejects(abandonLegacyEmptyLock(p,port,{confirmedQuiescent:true,priorRunId:'123'}));}
+  finally {await new Promise(resolve=>server.close(resolve));}
+  assert.equal(fs.existsSync(p),true);
+  fs.writeFileSync(p,'unknown');
+  await assert.rejects(abandonLegacyEmptyLock(p,port,{confirmedQuiescent:true,priorRunId:'123'}));
+  assert.equal(fs.readFileSync(p,'utf8'),'unknown');
  });
 
 });
