@@ -208,11 +208,7 @@ jobs:
             $locks=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -Force -ErrorAction Stop)
             $guards=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock.recovery' -Force -ErrorAction Stop)
           }
-          $identityValid=($env:PRIOR_CI_RUN -cmatch '^[0-9]{1,20} --n8n-cli $n8n --self-hosted-textgenhub
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
- -and $env:PRIOR_JOURNAL_SHA256 -cmatch '^[a-f0-9]{64} --n8n-cli $n8n --self-hosted-textgenhub
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-)
+          $identityValid=($env:PRIOR_CI_RUN -cmatch '^[0-9]{1,20}$' -and $env:PRIOR_JOURNAL_SHA256 -cmatch '^[a-f0-9]{64}$')
           $workerCount=$null
           $archiveCount=0
           $listenerCount=$null
@@ -224,9 +220,7 @@ jobs:
             $ports=@()
             $archives=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock.abandoned-journal.*.json' -File -ErrorAction Stop | Where-Object { $_.Length -gt 0 -and $_.Length -le 16384 -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
             foreach ($archive in $archives) {
-              if ($archive.Name -cnotmatch '^sessions\.json\.([0-9]{1,5})\.lock\.abandoned-journal\.[a-f0-9-]{36}\.json --n8n-cli $n8n --self-hosted-textgenhub
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-) { continue }
+              if ($archive.Name -cnotmatch '^sessions\.json\.([0-9]{1,5})\.lock\.abandoned-journal\.[a-f0-9-]{36}\.json$') { continue }
               $port=[int]$Matches[1]
               if ($port -lt 1 -or $port -gt 65535) { continue }
               try { $a=Get-Content -LiteralPath $archive.FullName -Raw | ConvertFrom-Json } catch { continue }
