@@ -101,7 +101,7 @@ describe('ChatGPT single-attempt submission protection (offline)', function () {
       const page = await browser.newPage();
       await page.setContent('<button id="composer-submit-button" aria-label="Stop streaming">Stop</button><textarea id="composer"></textarea>');
       await page.evaluate(() => { window.submissions = 0; document.addEventListener('keydown', e => { if (e.key === 'Enter') window.submissions++; }); });
-      await assert.rejects(sendPrompt(page, 'synthetic', false, 1, null, null, 1), { name: 'SubmissionUncertainError' });
+      await assert.rejects(sendPrompt(page, 'synthetic', false, 1, null, null, 1), /Previous browser request is still streaming/);
       assert.equal(await page.evaluate(() => window.submissions), 0);
     } finally { await browser.close(); }
   });
