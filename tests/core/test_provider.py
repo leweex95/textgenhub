@@ -93,3 +93,30 @@ def test_chatgpt_long_utf8_prompt_uses_stdin_and_safe_error(capsys):
         assert caught.value.failure_class == "timeout"
         assert "SYNTHETIC_PRIVATE" not in str(caught.value)
     assert "SYNTHETIC_PRIVATE" not in capsys.readouterr().out
+
+
+def test_single_attempt_has_bounded_transport_and_never_replays():
+    import subprocess
+    from textgenhub.core.provider import BrowserRequestError, SINGLE_ATTEMPT_TRANSPORT_GRACE_SECONDS
+
+    with mock_popen() as m:
+        proc = m.return_value.__enter__.return_value
+        assert _make_provider().ask("synthetic", timeout=90, max_trials=1) == "ok"
+        proc.communicate.assert_called_once_with(input=b"synthetic",
+                                                timeout=90 + SINGLE_ATTEMPT_TRANSPORT_GRACE_SECONDS)
+        proc.kill.assert_not_called()
+    with mock_popen() as m:
+        proc = m.return_value.__enter__.return_value
+        proc.communicate.side_effect = [
+            subprocess.TimeoutExpired("synthetic", 210, output=b"PRIVATE"),
+            (b"", None),
+        ]
+        with pytest.raises(BrowserRequestError) as caught:
+            _make_provider().ask("synthetic", timeout=90, max_trials=1, delete_chat=True)
+        assert caught.value.failure_class == "timeout"
+        assert caught.value.stage == "unknown"
+        assert "PRIVATE" not in str(caught.value)
+        assert "do not replay" in str(caught.value)
+        assert m.call_count == 1
+        proc.kill.assert_called_once()
+        assert proc.communicate.call_count == 2
