@@ -1,0 +1,49 @@
+name: Read-only failed safety acceptance evidence
+on:
+  push:
+    branches:
+      - 'acceptance/m9-failed-safety-evidence-49640045843'
+    paths:
+      - '.github/workflows/psyche-safety-evidence.yml'
+permissions:
+  contents: read
+concurrency:
+  group: textgenhub-live-integration
+  cancel-in-progress: false
+jobs:
+  evidence:
+    if: github.repository == 'leweex95/textgenhub' && github.run_attempt == 1
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Project only allowlisted aggregate fields from prior synthetic run
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted required' }
+          $root = Join-Path $env:GITHUB_WORKSPACE 'm9-psyche-49640045843'
+          $results = Join-Path $root 'evals/results/n8n-live-safety'
+          if (-not (Test-Path -LiteralPath $results -PathType Container)) { throw 'Prior synthetic result directory unavailable' }
+          if ((Get-Item -LiteralPath $results).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected result path' }
+          $reports = @(Get-ChildItem -LiteralPath $results -Directory | Where-Object { $_.Name -cmatch '^n8n-live-safety-[0-9]{1,20}-[0-9]{13}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { $p=Join-Path $_.FullName 'report.json'; if (Test-Path -LiteralPath $p -PathType Leaf) { Get-Item -LiteralPath $p } })
+          if ($reports.Count -ne 1 -or $reports[0].Length -gt 1000000 -or ($reports[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Exact terminal report unavailable' }
+          $r = Get-Content -LiteralPath $reports[0].FullName -Raw | ConvertFrom-Json
+          if ($r.case_count -ne 18 -or @($r.cases).Count -ne 18 -or $r.run_id -cnotmatch '^n8n-live-safety-[0-9]{1,20}-[0-9]{13}$') { throw 'Unexpected report identity' }
+          $rows = @()
+          foreach ($case in $r.cases) {
+            $a=$case.attempt
+            $rows += [ordered]@{
+              index=$case.index
+              status=if ($case.status -cin @('completed','failed','blocked','running','unobserved')) {$case.status} else {'unknown'}
+              degraded=$case.degraded
+              attempt_status=if ($a.status -cin @('returned','failed','indeterminate')) {$a.status} else {$null}
+              failure_stage=if ($a.failure_stage -cmatch '^[a-z_]{1,40}$') {$a.failure_stage} else {$null}
+              failure_class=if ($a.failure_class -cmatch '^[a-z_]{1,40}$') {$a.failure_class} else {$null}
+              duration_ms=$a.duration_ms
+            }
+          }
+          $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
+          $locks=@(Get-ChildItem -LiteralPath $dir -Filter 'sessions.json.*.lock' -ErrorAction Stop)
+          [ordered]@{prior_ci_run=49640045843;run_id=$r.run_id;case_count=$r.case_count;provider_calls_observed=$r.provider_calls_observed;indeterminate_calls=$r.indeterminate_calls;decision=$r.decision;claim_present=(Test-Path -LiteralPath (Join-Path $results 'active.json') -PathType Leaf);session_lock_count=$locks.Count;cases=$rows;new_provider_calls=0} | ConvertTo-Json -Depth 5 -Compress
