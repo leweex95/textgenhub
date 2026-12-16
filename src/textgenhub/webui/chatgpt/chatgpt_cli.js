@@ -350,7 +350,7 @@ function parseArgs() {
     const userDataDir = selectedSession.userDataDir || getDefaultUserDataDir();
 
     try {
-      ({ browser, page } = await connectToExistingChrome({ browserURL }));
+      ({ browser, page } = await connectToExistingChrome({ browserURL, createPageIfMissing: Boolean(prompt || deleteConversationId) }));
     } catch (connectError) {
       if (closeBrowser && !prompt && !deleteConversationId) {
         if (!raw && format === 'json') {
@@ -378,6 +378,9 @@ function parseArgs() {
     }
 
     // Reuse the selected browser page without closing unrelated user tabs.
+    if (!isChatGPTDomain(page.url())) {
+      await page.goto('https://chatgpt.com/', { waitUntil: 'networkidle2' });
+    }
 
     if (!raw && format === 'json') {
       console.log(JSON.stringify({ event: 'connected', timestamp: new Date().toISOString() }));
