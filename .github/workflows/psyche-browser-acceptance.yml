@@ -40,7 +40,7 @@ jobs:
       - name: Checkout exact recovery-capable candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '087b0d0c9b5de341828a0cbfb45c0ad752b9610a'
+          ref: '054e9e81582b22ed164da3be5a183fa25ca6a275'
           path: m9-preflight-${{ github.run_id }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -53,7 +53,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
-          if ((git rev-parse HEAD) -cne '087b0d0c9b5de341828a0cbfb45c0ad752b9610a') { throw 'Unexpected candidate' }
+          if ((git rev-parse HEAD) -cne '054e9e81582b22ed164da3be5a183fa25ca6a275') { throw 'Unexpected candidate' }
           $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
           $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
           $locks=@()
@@ -102,7 +102,7 @@ jobs:
           retention-days: 7
   acceptance:
     needs: preflight
-    if: inputs.run_live && inputs.prior_run_reconciled && github.run_attempt == 1
+    if: inputs.run_live && inputs.prior_run_reconciled && github.run_attempt == 1 && github.ref == 'refs/heads/master'
     runs-on: [self-hosted, Windows]
     timeout-minutes: 360
     defaults:
@@ -117,13 +117,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '087b0d0c9b5de341828a0cbfb45c0ad752b9610a'
+          ref: '054e9e81582b22ed164da3be5a183fa25ca6a275'
           path: m9-textgenhub-${{ github.run_id }}
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: leweex95/psyche
-          ref: '5c73b94477dc6365c6fe73c1e1705acfb788980b'
+          ref: 'eacc3b87b3ae08cdd8f92be62c0134960f806f56'
           path: m9-psyche-${{ github.run_id }}
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -132,14 +132,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Checkout exact trusted workflow helper
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: m9-bootstrap-${{ github.run_id }}
+          persist-credentials: false
       - name: Recheck admission and install isolated runtime
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
-          if ((git -C "m9-textgenhub-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '087b0d0c9b5de341828a0cbfb45c0ad752b9610a') { throw 'Unexpected TextGenHub source' }
-          if ((git -C "m9-psyche-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '5c73b94477dc6365c6fe73c1e1705acfb788980b') { throw 'Unexpected Psyche source' }
+          if ((git -C "m9-textgenhub-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '054e9e81582b22ed164da3be5a183fa25ca6a275') { throw 'Unexpected TextGenHub source' }
+          if ((git -C "m9-psyche-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne 'eacc3b87b3ae08cdd8f92be62c0134960f806f56') { throw 'Unexpected Psyche source' }
           $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
           $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
           $locks=@()
@@ -194,14 +200,12 @@ jobs:
           try { npm.cmd ci --prefer-offline --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Pop-Location }
           Write-Host "TextGenHub npm setup seconds: $([math]::Round($timer.Elapsed.TotalSeconds,1))"
           $timer.Restart()
-          # Reuse npm's integrity-checked package download cache, not mutable node_modules or runtime data.
-          npm.cmd install --prefix (Join-Path $runtime 'n8n') --prefer-offline --no-audit --no-fund n8n@2.8.4
+          # Only dependency files are cached. Browser, n8n DB, venv and
+          # runtime data remain isolated; the original live guard is unchanged.
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+          python "m9-bootstrap-$env:GITHUB_RUN_ID/scripts/n8n_dependency_cache.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host "n8n npm setup seconds: $([math]::Round($timer.Elapsed.TotalSeconds,1))"
-          $n8n = Join-Path $runtime 'n8n/node_modules/n8n/bin/n8n'
-          if (-not (Test-Path -LiteralPath $n8n -PathType Leaf)) { throw 'n8n CLI missing after installation' }
-          $version = @(node $n8n --version)
-          if ($LASTEXITCODE -ne 0 -or -not ($version -contains '2.8.4')) { throw 'n8n CLI version check failed' }
+          Write-Host "Verified n8n dependency setup seconds: $([math]::Round($timer.Elapsed.TotalSeconds,1))"
           Write-Host 'n8n CLI version 2.8.4 verified before acceptance'
       - name: Genuine synthetic native acceptance without paid API
         working-directory: m9-psyche-${{ github.run_id }}
@@ -211,7 +215,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $runtime = Join-Path $env:RUNNER_TEMP "psyche-m9-$env:GITHUB_RUN_ID"
           $python = Join-Path $runtime 'venv/Scripts/python.exe'
-          $n8n = Join-Path $runtime 'n8n/node_modules/n8n/bin/n8n'
+          $n8n = $env:PSYCHE_N8N_CLI
+          if (-not $n8n -or -not (Test-Path -LiteralPath $n8n -PathType Leaf)) { throw 'Verified n8n CLI unavailable' }
           $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
           $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
           $locks=@()
