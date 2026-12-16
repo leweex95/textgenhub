@@ -44,7 +44,7 @@ def test_ask_success_and_errors():
         assert _make_provider("chatgpt").ask(None, close=True) == ""
 
 @pytest.mark.parametrize("name, expected_present, expected_absent", [
-    ("chatgpt", ["--timeout"], ["--headless"]),
+    ("chatgpt", ["--timeout", "--delete-chat"], ["--headless", "--keep-chat"]),
     ("deepseek", ["--headless"], []),
 ])
 def test_provider_cli_flags(name, expected_present, expected_absent):
@@ -55,6 +55,17 @@ def test_provider_cli_flags(name, expected_present, expected_absent):
             assert flag in cmd
         for flag in expected_absent:
             assert flag not in cmd
+
+
+def test_persistent_chat_is_explicit_opt_out():
+    with mock_popen() as m:
+        assert _make_provider().ask("keep", delete_chat=False) == "ok"
+        assert "--keep-chat" in m.call_args[0][0]
+        assert "--delete-chat" not in m.call_args[0][0]
+    with mock_popen(b"") as m:
+        assert _make_provider().ask(None, close=True) == ""
+        assert "--delete-chat" not in m.call_args[0][0]
+        assert "--keep-chat" not in m.call_args[0][0]
 
 
 def test_chat_deletion_flags_and_failure():

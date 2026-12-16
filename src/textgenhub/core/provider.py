@@ -67,7 +67,7 @@ class SimpleProvider:
         session: int | None = None,
         close: bool = False,
         max_trials: int = 10,
-        delete_chat: bool = False,
+        delete_chat: bool | None = None,
         delete_conversation: str | None = None,
     ) -> str:
         """
@@ -87,6 +87,8 @@ class SimpleProvider:
         Returns:
             str: The response from the provider
         """
+        if delete_chat is None:
+            delete_chat = self.provider_name == "chatgpt" and bool(prompt)
         if (delete_chat or delete_conversation is not None) and self.provider_name != "chatgpt":
             raise ValueError("Chat deletion is only supported for ChatGPT")
         if (delete_chat and not prompt) or (delete_conversation is not None and (prompt is not None or delete_chat)):
@@ -107,8 +109,8 @@ class SimpleProvider:
                 cmd.extend(["--session", str(session)])
             if close:
                 cmd.append("--close")
-            if delete_chat:
-                cmd.append("--delete-chat")
+            if prompt is not None:
+                cmd.append("--delete-chat" if delete_chat else "--keep-chat")
             if delete_conversation is not None:
                 cmd.extend(["--delete-conversation", delete_conversation])
         else:

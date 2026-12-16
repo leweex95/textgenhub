@@ -12,7 +12,7 @@ class ChatGPT {
         const args = ['--prompt', prompt, '--json', '--timeout', String(config.timeout ?? 120)];
         if (config.session != null) args.push('--session', String(config.session));
         if (config.close) args.push('--close');
-        if (config.deleteChat) args.push('--delete-chat');
+        args.push(config.deleteChat === false ? '--keep-chat' : '--delete-chat');
         if (config.typingSpeed != null) args.push('--typing-speed', String(config.typingSpeed));
         if (config.maxTrials != null) args.push('--max-trials', String(config.maxTrials));
         const { stdout } = await exec(process.execPath, [

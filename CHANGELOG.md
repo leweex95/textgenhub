@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Default ChatGPT requests to disposable conversations across Python, CLI and Node.js; opt out with `delete_chat=False`, `--keep-chat` or `deleteChat: false` for persistent multi-turn chats.
+- Reuse the existing browser and empty chat page after deletion instead of reloading the homepage unnecessarily. Do not close unrelated open tabs.
+- Preserve uncertain attempts for reconciliation rather than deleting or resubmitting them blindly.
+
 ## 2.1.0 — 2026-12-08
 
 - Add opt-in disposable ChatGPT conversations with automatic deletion after response extraction (`delete_chat=True`, `--delete-chat`, and Node.js `deleteChat: true`).

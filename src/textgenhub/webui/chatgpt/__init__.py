@@ -4,7 +4,7 @@ from .chatgpt import ask, close, delete_chat
 class ChatGPT:
     """ChatGPT provider class"""
 
-    def chat(self, prompt: str, *, delete_chat: bool = False, session: int | None = None) -> str:
+    def chat(self, prompt: str, *, delete_chat: bool | None = None, session: int | None = None) -> str:
         return ask(prompt, delete_chat=delete_chat, session=session)
 
     def close(self, session: int | None = None) -> None:

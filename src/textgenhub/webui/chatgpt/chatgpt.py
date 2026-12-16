@@ -15,7 +15,7 @@ def ask(
     session: int | None = None,
     close: bool = False,
     max_trials: int = 10,
-    delete_chat: bool = False,
+    delete_chat: bool | None = None,
 ) -> str:
     """
     Send a prompt to ChatGPT and get a response using the new session-based module.
@@ -30,7 +30,7 @@ def ask(
         session (int | None): Specific session index to reuse (when using the session-based CLI)
         close (bool): Close the browser session after the request completes
         max_trials (int): Maximum number of retries on rate limit (default: 10)
-        delete_chat (bool): Use a new disposable chat and delete it after the response.
+        delete_chat (bool | None): Delete a fresh disposable chat after the response by default; False preserves a persistent conversation.
 
     Returns:
         str: The response from ChatGPT

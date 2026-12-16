@@ -65,13 +65,15 @@ try {
   assert.ok(sentinel, 'Sentinel chat did not receive an ID');
   await page.waitForFunction(id => [...document.querySelectorAll('a[href]')].some(a => a.origin === location.origin && a.pathname === '/c/' + id), { timeout: 20000 }, sentinel);
   console.log('PASS: created a real persistent test conversation');
+  const initialPageCount = (await browser.pages()).length;
   for (let i = 0; i < 2; i++) {
-    const events = await command('--prompt', 'What is 5 + 0? Reply with only the digit.', '--delete-chat', '--max-trials', '2');
+    const events = await command('--prompt', 'What is 5 + 0? Reply with only the digit.', '--max-trials', '1');
     const deletion = events.find(e => e.event === 'chat_deleted');
     const response = events.find(e => typeof e.response === 'string');
     assert.equal(response?.response.trim(), '5');
     assert.ok(deletion?.conversationId && deletion.conversationId !== sentinel);
     assert.ok(events.some(e => e.event === 'session_kept_open'));
+    assert.equal((await browser.pages()).length, initialPageCount, 'Browser tab count changed');
     assert.equal((await (await fetch(browserURL + '/json/version')).json()).webSocketDebuggerUrl, endpoint);
     console.log('PASS: automatic deletion returned the response and reused the same browser');
     await assertGone(deletion.conversationId);

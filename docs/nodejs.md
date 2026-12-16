@@ -52,6 +52,7 @@ grok.chat("What day is it today?", { headless: true })
 
 ```javascript
 const chatgpt = new ChatGPT();
-await chatgpt.chat("Debug prompt", { session: 0, deleteChat: true });
+await chatgpt.chat("Debug prompt", { session: 0 }); // disposable by default
+await chatgpt.chat("Continue persistent chat", { session: 0, deleteChat: false });
 await chatgpt.deleteChat("01234567-89ab-cdef-0123-456789abcdef", { session: 0 });
 ```
