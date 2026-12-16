@@ -1,5 +1,6 @@
 """The three preflight checks must stay identical and run before live dispatch."""
 from pathlib import Path
+import re
 
 
 def test_reusable_acceptance_admission_blocks_are_identical():
@@ -32,3 +33,20 @@ def test_acceptance_uses_supported_node_and_verified_dependency_cache():
     assert "Fresh runtime required; do not replay" in text
     assert "n8n CLI version 2.8.4 verified before acceptance" in text
     assert text.index("n8n CLI version 2.8.4 verified before acceptance") < text.index("Genuine synthetic native acceptance without paid API")
+
+
+def test_guarded_acceptance_exact_checkout_and_verification_pins_agree():
+    path = Path(__file__).resolve().parents[1] / ".github/workflows/psyche-browser-acceptance.yml"
+    text = path.read_text(encoding="utf-8")
+    pins = dict((checkout, sha) for sha, checkout in re.findall(
+        r"(?m)^          ref: '([a-f0-9]{40})'\n          path: (m9-(?:preflight|textgenhub|psyche))-", text
+    ))
+    assert set(pins) == {"m9-preflight", "m9-textgenhub", "m9-psyche"}
+    assert len(re.findall(r"(?m)^          path: m9-(?:preflight|textgenhub|psyche)-", text)) == 3
+    assert pins["m9-preflight"] == pins["m9-textgenhub"]
+    assert f"repository: leweex95/psyche\n          ref: '{pins['m9-psyche']}'\n          path: m9-psyche-" in text
+    assert f"if ((git rev-parse HEAD) -cne '{pins['m9-preflight']}')" in text
+    for checkout in ("m9-textgenhub", "m9-psyche"):
+        verification = f'if ((git -C "{checkout}-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne \'{pins[checkout]}\')'
+        assert text.count(verification) == 1
+        assert text.index(verification) < text.index("Genuine synthetic native acceptance without paid API")
