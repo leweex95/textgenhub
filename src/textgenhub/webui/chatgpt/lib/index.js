@@ -50,7 +50,8 @@ async function findChatGPTPage(pages, urlMatch = 'chatgpt') {
 export async function connectToExistingChrome({
   browserURL = 'http://127.0.0.1:9222',
   findUrlMatch = 'chatgpt',
-  userDataDir
+  userDataDir,
+  createPageIfMissing = false
 } = {}) {
   try {
     const browser = await puppeteer.connect({
@@ -60,9 +61,14 @@ export async function connectToExistingChrome({
     globalLogger.connected(browserURL);
 
     const pages = await browser.pages();
-    const page = await findChatGPTPage(pages, findUrlMatch);
+    let page = await findChatGPTPage(pages, findUrlMatch);
+    if (!page && createPageIfMissing) {
+      // A running browser without a ChatGPT tab is not a failed browser.
+      page = pages.find(p => p.url() === 'about:blank' || p.url() === 'chrome://newtab/') || await browser.newPage();
+    }
 
     if (!page) {
+      await browser.disconnect();
       globalLogger.error('ChatGPT page not found', { pagesCount: pages.length });
       throw new NoPageError(`ChatGPT page not found among ${pages.length} pages`);
     }
@@ -187,8 +193,9 @@ export async function launchControlledChromium({
       }
     }
 
-    const page = await browser.newPage();
-    await page.goto(CHATGPT_URL, { waitUntil: 'networkidle2' });
+    const pages = await browser.pages();
+    const page = await findChatGPTPage(pages) || pages.find(p => p.url() === 'about:blank' || p.url() === 'chrome://newtab/') || await browser.newPage();
+    if (!await findChatGPTPage([page])) await page.goto(CHATGPT_URL, { waitUntil: 'networkidle2' });
 
     // Position window at bottom after navigation
     try {
