@@ -56,3 +56,57 @@ jobs:
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
+
+  release-v3:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publish the v3.0.0 GitHub release after tests pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['tool']['poetry']['version'])")
+          if [ "$version" != "3.0.0" ]; then exit 0; fi
+          previous=$(git show "$BEFORE:pyproject.toml" | python3 -c "import sys,tomllib; print(tomllib.loads(sys.stdin.read())['tool']['poetry']['version'])")
+          if [ "$previous" != "2.1.0" ]; then exit 0; fi
+          python3 - <<'PY'
+          import json, tomllib
+          version = tomllib.load(open("pyproject.toml", "rb"))["tool"]["poetry"]["version"]
+          manifests = [json.load(open(p)) for p in ("package.json", "src/textgenhub/package.json")]
+          assert all(m["version"] == version for m in manifests)
+          assert manifests[0]["dependencies"] == manifests[1]["dependencies"]
+          for p in ("package-lock.json", "src/textgenhub/package-lock.json"):
+              lock = json.load(open(p))
+              assert lock["version"] == lock["packages"][""]["version"] == version
+          PY
+          if gh release view v3.0.0 --json tagName >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 0
+          fi
+          cat > /tmp/release-notes.md <<'NOTES'
+          ## Breaking change: disposable ChatGPT conversations by default
+
+          - Reuses the existing browser and page, avoiding unnecessary homepage reloads.
+          - Extracts responses and deletes the newly created conversation automatically.
+          - Preserves unrelated chats and tabs; retains uncertain submissions for reconciliation.
+          - Opt out for persistent conversations: Python `delete_chat=False`, CLI `--keep-chat`, Node.js `deleteChat: false`.
+
+          Install:
+          ~~~bash
+          pip install "textgenhub @ git+https://github.com/leweex95/textgenhub.git@v3.0.0"
+          ~~~
+
+          Published after the post-merge unit, JavaScript and packaging tests pass and version/dependency consistency is checked. Authenticated browser validation of this change remains separate. Automatic deletion does not guarantee avoidance of HTTP 429 responses.
+
+          PR #93 · https://github.com/leweex95/textgenhub/compare/v2.1.0...v3.0.0
+          NOTES
+          gh release create v3.0.0 --target "$GITHUB_SHA" --title "TextGenHub v3.0.0" --notes-file /tmp/release-notes.md
