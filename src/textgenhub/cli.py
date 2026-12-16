@@ -186,7 +186,7 @@ def run_webui_provider(
     session_index: int | None = None,
     close: bool = False,
     max_trials: int = 10,
-    delete_chat: bool = False,
+    delete_chat: bool | None = None,
     delete_conversation: str | None = None,
 ):
     """Run using the headless browser method for any provider"""
@@ -244,8 +244,8 @@ def run_webui_provider(
             cmd.extend(["--session", str(session_index)])
         if close:
             cmd.append("--close")
-        if delete_chat:
-            cmd.append("--delete-chat")
+        if prompt is not None:
+            cmd.append("--keep-chat" if delete_chat is False else "--delete-chat")
         if delete_conversation is not None:
             cmd.extend(["--delete-conversation", delete_conversation])
 
@@ -325,7 +325,9 @@ def main():
     chatgpt_parser.add_argument("--close", action="store_true", help="Close browser session after completion")
 
     deletion_group = chatgpt_parser.add_mutually_exclusive_group()
-    deletion_group.add_argument("--delete-chat", action="store_true", help="Use and delete a fresh disposable conversation")
+    deletion_group.add_argument("--delete-chat", action="store_true", default=None, help="Use and delete a fresh disposable conversation (default)")
+    deletion_group.add_argument("--keep-chat", dest="delete_chat", action="store_false", help="Keep and resume a persistent conversation")
+    chatgpt_parser.set_defaults(delete_chat=None)
     deletion_group.add_argument("--delete-conversation", metavar="ID", help="Delete an explicit conversation ID without a prompt")
 
     # DeepSeek subcommand
