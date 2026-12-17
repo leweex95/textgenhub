@@ -93,3 +93,7 @@ owner and a reservable loopback port. It preserves the exact journal in a
 durable archive, marks the original execution inconclusive, and never
 authorizes replay. Unverifiable journals remain blocked. An existing Psyche
 execution claim is separate and must also be dispositioned or isolated.
+
+### Explicit task-scoped conversations
+
+A caller may set `TEXTGENHUB_CONVERSATION_SCOPE_FILE` for one task lifetime to an absolute, initially nonexistent file in a private temporary directory. Call ChatGPT with `delete_chat=False`, `max_trials=1`, and preferably `close=False`. The first call opens a new conversation; later calls resume only the recorded conversation and account session. Use a distinct file for each unrelated task or run. The caller owns cleanup of the file, serialization of requests for the scope, and any remote chat retention decisions. If a conversation is missing, a fresh chat can be opened before submission. An uncertain submission is never automatically replayed or unlocked. Scope state contains conversation IDs; do not log or publish it.
