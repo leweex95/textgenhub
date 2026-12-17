@@ -22,7 +22,7 @@ describe('release package', function () {
         }));
         const files = new Set(pack.files.map(file => file.path));
         for (const name of ['index.js', 'src/textgenhub/package.json', 'src/textgenhub/core/browser-manager.cjs',
-            'src/textgenhub/webui/chatgpt/chatgpt_cli.js', 'src/textgenhub/webui/chatgpt/lib/index.js',
+            'src/textgenhub/webui/chatgpt/chatgpt_cli.js', 'src/textgenhub/webui/chatgpt/lib/index.js', 'src/textgenhub/webui/chatgpt/lib/conversation-scope.js',
             'src/textgenhub/webui/deepseek/deepseek.js', 'src/textgenhub/webui/grok/grok.js',
             'src/textgenhub/webui/perplexity/perplexity.js']) assert(files.has(name), name);
     });
