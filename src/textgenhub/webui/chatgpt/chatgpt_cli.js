@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { acquireAttemptLock } from './lib/attempt-lock.js';
 import { classifyBrowserFailure } from './lib/errors.js';
+import { readConversationScope, writeConversationScope, prepareScopedChat, verifyScopedResponse } from './lib/conversation-scope.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, sendPrompt, deleteConversation } from './lib/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -306,6 +307,11 @@ function parseArgs() {
 (async function main() {
   const { prompt, format, debug, timeout, maxTrials, raw, closeBrowser, typingSpeed, sessionIndex, deleteChat: requestedDeleteChat, deleteConversationId } = parseArgs();
   const deleteChat = requestedDeleteChat ?? Boolean(prompt);
+  const scopeFile = process.env.TEXTGENHUB_CONVERSATION_SCOPE_FILE;
+  if (scopeFile && (!prompt || deleteChat || deleteConversationId || maxTrials !== 1)) {
+    console.error('Scoped conversations require a prompt, --keep-chat and --max-trials 1');
+    process.exit(2);
+  }
   if ((deleteChat && !prompt) || (deleteConversationId && (prompt !== null || deleteChat))) {
     console.error('Use --delete-chat with a prompt, or --delete-conversation ID without a prompt');
     process.exit(2);
@@ -328,7 +334,11 @@ function parseArgs() {
     }
 
     const sessionsData = loadSessions();
-    const targetSession = resolveSessionIndex(sessionsData, sessionIndex);
+    const scope = scopeFile ? readConversationScope(scopeFile) : null;
+    if (scope && sessionIndex !== null && sessionIndex !== scope.sessionIndex) {
+      throw new Error('Scoped conversation session mismatch');
+    }
+    const targetSession = resolveSessionIndex(sessionsData, scope?.sessionIndex ?? sessionIndex);
     if (targetSession === null) {
       console.error('No sessions found. Create one with: node src/textgenhub/chatgpt/init_session.js');
       process.exit(1);
@@ -468,9 +478,16 @@ function parseArgs() {
       disposableStarted = true;
     }
 
+    // Explicit scopes never consult the global last-conversation pointer.
+    let scopedConversation = null;
+    if (scopeFile) {
+      stage = 'fresh_chat';
+      scopedConversation = await prepareScopedChat(page, scope, priorConversationIds);
+    }
+
     // Restore last conversation if present AND we didn't just launch the browser.
     // If we just launched the browser, we want a fresh start (new chat).
-    if (!deleteChat && !browserLaunched && selectedSession.lastConversationUrl && typeof selectedSession.lastConversationUrl === 'string') {
+    if (!scopeFile && !deleteChat && !browserLaunched && selectedSession.lastConversationUrl && typeof selectedSession.lastConversationUrl === 'string') {
       try {
         const currentUrl = page.url();
         if (!currentUrl.includes('/c/') || currentUrl !== selectedSession.lastConversationUrl) {
@@ -479,7 +496,7 @@ function parseArgs() {
       } catch {
         // Ignore navigation failures.
       }
-    } else if (!deleteChat && browserLaunched) {
+    } else if (!scopeFile && !deleteChat && browserLaunched) {
       // If we just launched, ensure we clear any stale conversation state from the session data
       try {
         const updated = loadSessions();
@@ -507,6 +524,10 @@ function parseArgs() {
       }
     }, typingSpeed, maxTrials);
     attemptLock.mark('response_observed');
+    if (scopeFile) {
+      const conversationId = verifyScopedResponse(page.url(), scopedConversation, priorConversationIds);
+      writeConversationScope(scopeFile, { sessionIndex: targetSession, conversationId });
+    }
 
     if (deleteChat) {
       stage = 'deletion';
@@ -532,7 +553,9 @@ function parseArgs() {
 
         const url = page.url();
         const conversationId = extractConversationFromUrl(url);
-        if (closeBrowser) {
+        if (scopeFile) {
+          // Do not publish a caller-owned conversation as the global resume target.
+        } else if (closeBrowser) {
           sessionToUpdate.lastConversationUrl = null;
           sessionToUpdate.lastConversationId = null;
         } else if (!deleteChat && conversationId) {

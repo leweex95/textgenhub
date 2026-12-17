@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.0 — 2026-12-17
+
+- Add opt-in caller-owned ChatGPT conversation scopes through `TEXTGENHUB_CONVERSATION_SCOPE_FILE` and `delete_chat=False`.
+- Reuse the exact account session and conversation across related requests; isolate unrelated tasks and runs without changing default disposable behavior.
+- Verify fresh and resumed conversation identities, recover missing conversations before submission, and preserve the existing uncertain-attempt lock policy.
+- Add offline regression tests for scope isolation, navigation, and state validation.
+
 ## 3.0.0 — 2026-12-16
 
 - **Breaking:** Default ChatGPT requests to disposable conversations across Python, CLI and Node.js; opt out with `delete_chat=False`, `--keep-chat` or `deleteChat: false` for persistent multi-turn chats.
