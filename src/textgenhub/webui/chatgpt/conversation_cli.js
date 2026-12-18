@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { readConversationDom, hasExactUserTurn } from './lib/conversation-dom.js';
 import { globalLogger } from './lib/logger.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
@@ -78,20 +79,7 @@ async function verifyProfile(browser, session) {
   } finally { await diagnostic.close().catch(() => {}); }
 }
 async function snapshot(page) {
-  return page.evaluate(() => {
-    const alerts = [...document.querySelectorAll('[role="alert"], [role="alertdialog"]')]
-      .map(e => e.innerText || '').join(' ').toLowerCase();
-    let problem = null;
-    if (/usage limit|reached.*limit|try again after|too many requests/.test(alerts)) problem = 'usage_limit_reached';
-    else if (/context (window|length)|conversation is too long|maximum.*(length|tokens)/.test(alerts)) problem = 'context_exhausted';
-    else if (/conversation (not found|unavailable)|unable to load conversation/.test(alerts)) problem = 'conversation_unavailable';
-    else if (/generation failed|response failed|error generating response/.test(alerts)) problem = 'failed';
-    else if (/something went wrong|service unavailable|network error/.test(alerts)) problem = 'service_unavailable';
-    const nodes = [...document.querySelectorAll('main [data-message-author-role]')];
-    const turns = nodes.map(e => ({ role: e.getAttribute('data-message-author-role'), text: (e.innerText || e.textContent || '').trim() }))
-      .filter(t => ['user', 'assistant'].includes(t.role));
-    return { turns, problem, generating: !!document.querySelector('button[aria-label*="Stop streaming"],button[data-testid="stop-button"],button[aria-label="Stop generating"]') };
-  });
+  return page.evaluate(readConversationDom);
 }
 function result(handle, requestId, item, state, extra = {}) {
   // Keep the original T1 status spelling for existing callers.
@@ -113,7 +101,7 @@ async function openPage(browser, item, fresh) {
     }
     await ensureLoggedIn(page);
     if (conversationIdFrom(page.url()) !== item.conversationId) throw fail('conversation_unavailable', 'identity_mismatch');
-    await page.waitForSelector('main [data-message-author-role]', { timeout: 15000 });
+    await page.waitForSelector('main [data-message-author-role], main [data-conversation-role]', { timeout: 15000 });
   } else {
     if (!fresh) throw fail('submission_outcome_uncertain', 'conversation_identity_unknown');
     page = await browser.newPage();
@@ -234,9 +222,7 @@ async function main() {
           if (!item.conversationId) {
             await page.waitForFunction(() => /^https:\/\/(chatgpt\.com|chat\.openai\.com)\/c\/[a-f0-9-]+/i.test(location.href),
               { timeout: 30000 });
-            await page.waitForFunction(expected => [...document.querySelectorAll('main [data-message-author-role="user"]')]
-              .some(e => (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim() === expected),
-              { timeout: 15000 }, prompt.replace(/\s+/g, ' ').trim());
+            await page.waitForFunction(hasExactUserTurn, { timeout: 15000 }, prompt.replace(/\s+/g, ' ').trim());
           }
           const afterId = conversationIdFrom(page.url());
           if (!afterId || (item.conversationId && afterId !== item.conversationId))

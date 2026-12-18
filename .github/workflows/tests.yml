@@ -43,7 +43,7 @@ jobs:
         run: |
           poetry check --lock
           poetry build
-          python -c "from pathlib import Path; from zipfile import ZipFile; wheel = next(Path('dist').glob('*.whl')); names = set(ZipFile(wheel).namelist()); required = {'textgenhub/package.json', 'textgenhub/package-lock.json', 'textgenhub/core/browser-manager.cjs', 'textgenhub/webui/chatgpt/chatgpt_cli.js', 'textgenhub/webui/chatgpt/lib/index.js', 'textgenhub/webui/chatgpt/lib/conversation-scope.js', 'textgenhub/webui/chatgpt/conversation_cli.js', 'textgenhub/webui/chatgpt/endurance-browser.js', 'textgenhub/webui/chatgpt/lib/conversation-health.js', 'textgenhub/endurance.py'}; assert required <= names, required - names"
+          python -c "from pathlib import Path; from zipfile import ZipFile; wheel = next(Path('dist').glob('*.whl')); names = set(ZipFile(wheel).namelist()); required = {'textgenhub/package.json', 'textgenhub/package-lock.json', 'textgenhub/core/browser-manager.cjs', 'textgenhub/webui/chatgpt/chatgpt_cli.js', 'textgenhub/webui/chatgpt/lib/index.js', 'textgenhub/webui/chatgpt/lib/conversation-scope.js', 'textgenhub/webui/chatgpt/conversation_cli.js', 'textgenhub/webui/chatgpt/endurance-browser.js', 'textgenhub/webui/chatgpt/lib/conversation-health.js', 'textgenhub/endurance.py', 'textgenhub/webui/chatgpt/lib/conversation-dom.js'}; assert required <= names, required - names"
 
       - name: Run unit tests with coverage
         run: poetry run pytest -m "not integration" --cov=textgenhub --cov-report=xml
