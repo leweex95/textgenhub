@@ -137,3 +137,14 @@ submission.” The request was retained as uncertain and its browser lock
 was preserved. The exact test turn could not be verified in the browser.
 The existing-conversation acceptance script therefore remains unverified.
 No replay or lock abandonment was performed.
+
+## Windows acceptance follow-up (2026-12-18)
+
+The merged implementation encountered a changed ChatGPT transcript DOM. The
+first fresh submission remained uncertain in its journal. Read-only inspection
+identified the unique test nonce in the addressed test conversation, with a
+completed assistant turn. The original prompt was not replayed. A follow-up
+fix supports the observed role-bound transcript markers. With that fix, the
+Windows persistent-conversation script passed on the test conversation, and the
+Windows recovery script passed its caller-crash and interrupted-delivery checks.
+Browser interruption and overnight qualification remain pending.
