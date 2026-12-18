@@ -40,7 +40,7 @@ jobs:
       - name: Checkout exact recovery-capable candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '11a9fceec2c7bb7aa6b9383999fe9ec1b94b4217'
+          ref: '8943c745ae3a83c34b3a8b7533eae2f9b7badfaf'
           path: m9-preflight-${{ github.run_id }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -53,7 +53,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
-          if ((git rev-parse HEAD) -cne '11a9fceec2c7bb7aa6b9383999fe9ec1b94b4217') { throw 'Unexpected candidate' }
+          if ((git rev-parse HEAD) -cne '8943c745ae3a83c34b3a8b7533eae2f9b7badfaf') { throw 'Unexpected candidate' }
           $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
           $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
           $locks=@()
@@ -117,7 +117,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: '11a9fceec2c7bb7aa6b9383999fe9ec1b94b4217'
+          ref: '8943c745ae3a83c34b3a8b7533eae2f9b7badfaf'
           path: m9-textgenhub-${{ github.run_id }}
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -144,7 +144,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
-          if ((git -C "m9-textgenhub-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '11a9fceec2c7bb7aa6b9383999fe9ec1b94b4217') { throw 'Unexpected TextGenHub source' }
+          if ((git -C "m9-textgenhub-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '8943c745ae3a83c34b3a8b7533eae2f9b7badfaf') { throw 'Unexpected TextGenHub source' }
           if ((git -C "m9-psyche-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '3ebfe0c357a8390e310c5c141f31c6df2c1472a1') { throw 'Unexpected Psyche source' }
           $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
           $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
