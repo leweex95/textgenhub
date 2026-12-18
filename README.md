@@ -60,3 +60,7 @@ poetry run textgenhub chatgpt --prompt "hi"                        # browser aut
 | CLI reference (flags, examples) | [docs/cli.md](docs/cli.md) |
 | ChatGPT session management | [docs/sessions.md](docs/sessions.md) |
 | Development & architecture | [docs/development.md](docs/development.md) |
+
+## Persistent conversation endurance
+
+See [the multi-conversation contract and Windows qualification guide](docs/multi-conversation-endurance.md).

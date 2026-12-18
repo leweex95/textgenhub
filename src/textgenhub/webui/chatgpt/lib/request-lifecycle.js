@@ -45,6 +45,8 @@ export function inspectTurns(request, snapshot, now = Date.now(), stableMs = 100
       base.some((hash, i) => digest(turns[i].role + ':' + turns[i].text) !== hash))
     return { state: 'submission_outcome_uncertain', reason: 'history_changed' };
   const added = turns.slice(base.length);
+  if (added.filter(t => t.role === 'user' && digest(t.text) === request.promptHash).length > 1)
+    return { state: 'submission_outcome_uncertain', reason: 'duplicate_user_turn' };
   if (!added.length || added[0].role !== 'user' || digest(added[0].text) !== request.promptHash ||
       added.slice(1).some(t => t.role === 'user'))
     return { state: 'submission_outcome_uncertain', reason: 'turn_not_verified' };

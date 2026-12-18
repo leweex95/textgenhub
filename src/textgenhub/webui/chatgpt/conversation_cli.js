@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock } from './lib/attempt-lock.js';
+import { createHash } from 'node:crypto';
+import { globalLogger } from './lib/logger.js';
+import { diagnostic, registrySummary } from './lib/conversation-health.js';
+import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit, scrapeResponse } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity } from './lib/conversation-store.js';
 import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState } from './lib/request-lifecycle.js';
+
+// The persistent interface emits its own content-free diagnostics.
+globalLogger.log = () => {};
 
 const sessionsPath = process.platform === 'win32'
   ? path.join(process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE, 'AppData', 'Local'), 'textgenhub', 'sessions.json')
@@ -21,20 +27,29 @@ function writeRegistry(data) {
   try { fs.writeFileSync(fd, JSON.stringify(data)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(temp, registryPath);
 }
-async function registryLock() {
-  fs.mkdirSync(path.dirname(registryPath), { recursive: true });
-  const file = registryPath + '.lock';
-  for (let i = 0; i < 50; i++) {
+async function takeLock(file, timeout = 120000, recover = null) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const deadline = Date.now() + timeout;
+  do {
     try { return acquireAttemptLock(file); }
     catch (error) {
-      if (inspectAttemptLock(file).recovery_permitted) {
+      if (!fs.existsSync(file)) throw error;
+      const evidence = inspectAttemptLock(file);
+      if (recover && evidence.state === 'remote_outcome_uncertain') await recover();
+      if (evidence.recovery_permitted) {
         try { reconcileAttemptLock(file); } catch {}
-      } else if (!fs.existsSync(file)) throw error;
+      }
+      if (Date.now() >= deadline) throw fail('service_unavailable', 'operation_lock_busy');
       await sleep(100);
     }
-  }
-  throw new Error('Persistent registry is busy');
+  } while (true);
 }
+const registryLock = () => takeLock(registryPath + '.lock');
+async function transaction(action) {
+  const guard = await registryLock();
+  try { return action(readRegistry()); } finally { guard.releaseIfSafe(); }
+}
+const identityKey = item => createHash('sha256').update(item.conversationId || item.handle).digest('hex');
 function getSession(index) {
   const sessions = JSON.parse(fs.readFileSync(sessionsPath, 'utf8')).sessions || [];
   const session = sessions.find(s => s.index === index);
@@ -116,21 +131,36 @@ function migrate(req) {
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   const options = Object.fromEntries(args.reduce((acc, arg, i) => { if (arg.startsWith('--')) acc.push([arg.slice(2), args[i + 1]]); return acc; }, []));
-  const guard = await registryLock();
-  let browserLock, browser;
+  let operationLock, browserLock, browser;
   try {
-    const registry = readRegistry();
-    const save = () => writeRegistry(registry);
+    if (command === 'list' || command === 'health')
+      return await transaction(registry => registrySummary(registry, command === 'health'));
     if (command === 'create' || command === 'attach') {
-      const session = Number(options.session || 0);
-      if (!Number.isSafeInteger(session) || session < 0) throw new Error('Invalid session');
-      const item = command === 'create' ? createHandle(registry, session) : attachHandle(registry, options.url || options.id, session);
-      save(); return { handle: item.handle, conversationId: item.conversationId };
+      return await transaction(registry => {
+        const session = Number(options.session || 0);
+        if (!Number.isSafeInteger(session) || session < 0) throw new Error('Invalid session');
+        const item = command === 'create' ? createHandle(registry, session) : attachHandle(registry, options.url || options.id, session);
+        writeRegistry(registry);
+        return { handle: item.handle, conversationId: item.conversationId };
+      });
     }
     const handle = options.handle;
-    if (!handle || !Object.hasOwn(registry.conversations, handle)) throw new Error('Persistent conversation handle not found');
-    const item = registry.conversations[handle];
-    if (command === 'disconnect') { item.connected = false; save(); return { handle, disconnected: true }; }
+    const lookup = registry => {
+      if (!handle || !Object.hasOwn(registry.conversations, handle)) throw new Error('Persistent conversation handle not found');
+      return registry.conversations[handle];
+    };
+    const initial = await transaction(lookup);
+    // ponytail: serialize operations per addressed conversation, including aliases.
+    // Browser locks separately serialize DOM work on a shared debug port.
+    operationLock = await takeLock(registryPath + '.conversation.' + identityKey(initial) + '.lock');
+    const registry = await transaction(r => r);
+    const item = lookup(registry);
+    if (identityKey(initial) !== identityKey(item)) throw fail('service_unavailable', 'conversation_identity_changed');
+    const save = async () => transaction(latest => {
+      latest.conversations[handle] = item;
+      writeRegistry(latest);
+    });
+    if (command === 'disconnect') { item.connected = false; await save(); return { handle, disconnected: true }; }
     if (!['submit', 'status', 'retrieve'].includes(command)) throw new Error('Unknown conversation command');
     const id = options['request-id'];
     if (!id) throw new Error('Request ID is required');
@@ -149,7 +179,7 @@ async function main() {
     } else {
       if (req.state === 'prepared') {
         transition(req, 'failed');
-        save();
+        await save();
       }
       if (req.state === 'completed' && typeof req.response === 'string')
         return command === 'retrieve' ? { ...result(handle, id, item, 'completed'), response: req.response } : result(handle, id, item, 'completed');
@@ -171,7 +201,13 @@ async function main() {
     const attempts = command === 'submit' ? 1 : 3;
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
-        browserLock = acquireAttemptLock(lockPath);
+        browserLock = await takeLock(lockPath, 120000, async () => {
+          // A different conversation may own an interrupted submission on this port.
+          // Only the exact persisted owner can authorize archiving its dead lock.
+          const owners = await transaction(r => Object.values(r.conversations).flatMap(c =>
+            Object.values(c.requests || {}).map(q => q.lockOwner).filter(Boolean)));
+          reconcileRegisteredPersistentLock(lockPath, owners);
+        });
         ({ browser } = await connected(session));
         await verifyProfile(browser, session);
         const page = await openPage(browser, item, command === 'submit' && !item.conversationId);
@@ -184,9 +220,9 @@ async function main() {
           if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
           req = prepareRequest(item, id, prompt, turnBaseline(before));
           req.lockOwner = browserLock.owner;
-          save();
+          await save();
           transition(req, 'submission_outcome_uncertain');
-          save();
+          await save();
           browserLock.mark('submission_uncertain');
           await prepareComposerAndSubmit(page, prompt, false, null, async () => {
             if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
@@ -209,7 +245,8 @@ async function main() {
           item.conversationUrl = 'https://chatgpt.com/c/' + afterId;
           req.conversationId = afterId;
           transition(req, 'submitted');
-          save();
+          await save();
+          diagnostic('submitted', { handle: item.handle, requestId: id });
           browserLock.mark('finished');
           return result(handle, id, item, 'submitted');
         }
@@ -219,26 +256,29 @@ async function main() {
           if (req.state !== 'completed') return result(handle, id, item, 'submission_outcome_uncertain', { reason: 'legacy_request_unverifiable' });
           const response = await scrapeResponse(page, req.initialCount, false);
           if (!response) throw fail('service_unavailable', 'legacy_response_missing');
-          req.response = response; save();
+          req.response = response; await save();
           return command === 'retrieve' ? { ...result(handle, id, item, 'completed'), response } : result(handle, id, item, 'completed');
         }
-        assertIdentity(item, conversationIdFrom(page.url()));
+        if (conversationIdFrom(page.url()) !== item.conversationId)
+          throw fail('conversation_unavailable', 'identity_mismatch');
         const observation = inspectTurns(req, await snapshot(page), Date.now(), duration(options['stable-ms'], 10000),
           duration(options['stall-ms'], 120000));
         if (observation.state === 'service_unavailable') throw fail('service_unavailable', 'malformed_or_unavailable_service');
         if (observation.state === 'conversation_unavailable') throw fail('conversation_unavailable', 'conversation_temporarily_inaccessible');
         applyObservation(req, observation);
+        if (observation.state === 'completed') diagnostic('completed', { handle: item.handle, requestId: id });
         if (observation.state === 'completed') {
           delete item.breaker;
-          save();
+          await save();
           return command === 'retrieve' ? { ...result(handle, id, item, 'completed'), response: req.response } : result(handle, id, item, 'completed');
         }
         delete item.breaker;
-        save();
+        await save();
         if (command === 'retrieve') return result(handle, id, item, observation.state, { ...observation, ready: false });
         return result(handle, id, item, observation.state, observation);
       } catch (error) {
         const state = error.state || classifyProblem(error);
+        diagnostic('operation_error', { state, handle: item.handle });
         if (error.state && ['profile_mismatch', 'profile_not_configured'].includes(error.message)) {
           if (command === 'submit') throw fail(state, error.message);
           return result(handle, id, item, state, { reason: error.message });
@@ -249,15 +289,15 @@ async function main() {
           if (command === 'submit') throw fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, error.message);
           const observation = { state, reason: error.state ? error.message : 'authentication',
             ...(state === 'conversation_unavailable' ? { permanent: error.message === 'conversation_not_found' } : {}) };
-          if (req) { observeState(req, observation); save(); }
+          if (req) { observeState(req, observation); await save(); }
           return result(handle, id, item, state, observation);
         }
         item.breaker = recordOutage(item.breaker, Date.now());
         if (req) observeState(req, { state, reason: error.state ? error.message : 'browser_operation_interrupted' });
-        save();
+        await save();
         if (command === 'submit') throw fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, 'browser_operation_interrupted');
         if (attempt === attempts - 1 || item.breaker.openUntil > Date.now())
-          return result(handle, id, item, state, { reason: 'browser_operation_interrupted',
+          return result(handle, id, item, state, { reason: error.state ? error.message : 'browser_operation_interrupted',
             ...(temporaryConversation ? { permanent: false } : {}), retryAfterMs: retryDelay(item.breaker, Date.now()) });
       } finally {
         if (browser) { try { await browser.disconnect(); } catch {} browser = null; }
@@ -265,7 +305,7 @@ async function main() {
       }
       await sleep(Math.min(2000, retryDelay(item.breaker, Date.now())));
     }
-  } finally { guard.releaseIfSafe(); }
+  } finally { if (operationLock) operationLock.releaseIfSafe(); }
 }
 main().then(value => console.log(JSON.stringify(value))).catch(error => {
   console.error(JSON.stringify({ error: error.message, state: error.state || 'failed' }));
