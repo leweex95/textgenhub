@@ -7,10 +7,19 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
 from ... import _ensure_node_deps
+
+
+class ConversationError(RuntimeError):
+    """A persistent conversation operation failed with a machine-readable state."""
+
+    def __init__(self, state: str, message: str):
+        super().__init__(message)
+        self.state = state
 
 
 class Conversation:
@@ -45,13 +54,53 @@ class Conversation:
             raise ValueError("prompt and request_id are required")
         return _run("submit", "--handle", self.handle, "--request-id", request_id, stdin=prompt)
 
-    def status(self, request_id: str) -> dict[str, Any]:
-        """Return pending, generating, or complete status for a request."""
-        return _run("status", "--handle", self.handle, "--request-id", request_id)
+    def status(self, request_id: str, *, stable_seconds: float = 10,
+               stall_seconds: float = 120) -> dict[str, Any]:
+        """Inspect the exact conversation and reconcile the saved request."""
+        if not 0 <= stable_seconds <= 86400 or not 0 <= stall_seconds <= 86400:
+            raise ValueError("Monitoring durations must be between 0 and 86400 seconds")
+        return _run("status", "--handle", self.handle, "--request-id", request_id,
+                    "--stable-ms", str(int(stable_seconds * 1000)),
+                    "--stall-ms", str(int(stall_seconds * 1000)))
+
+    def reconcile(self, request_id: str, **monitoring: float) -> dict[str, Any]:
+        """Reconcile a prior request without submitting or replaying it."""
+        return self.status(request_id, **monitoring)
+
+    def wait(self, request_id: str, *, timeout: float = 86400, poll_interval: float = 5,
+             stable_seconds: float = 10, stall_seconds: float = 120,
+             max_outage_polls: int = 5) -> dict[str, Any]:
+        """Poll across reconnects; return the last state on timeout or a terminal condition."""
+        if timeout <= 0 or poll_interval <= 0 or max_outage_polls < 1:
+            raise ValueError("Timeout, poll interval and outage limit must be positive")
+        deadline = time.monotonic() + timeout
+        outages = 0
+        while True:
+            status = self.status(request_id, stable_seconds=stable_seconds, stall_seconds=stall_seconds)
+            state = status["state"]
+            if status.get("reason") in ("conversation_identity_unknown", "history_changed", "legacy_request_unverifiable"):
+                return status
+            if state == "service_unavailable" or (state == "conversation_unavailable" and
+                                                   status.get("permanent") is False):
+                outages += 1
+                if outages >= max_outage_polls:
+                    return status
+            else:
+                outages = 0
+                if state not in ("submitted", "generating", "submission_outcome_uncertain"):
+                    return status
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return {**status, "timedOut": True}
+            delay = max(poll_interval, status.get("retryAfterMs", 0) / 1000)
+            time.sleep(min(delay, remaining))
 
     def retrieve(self, request_id: str) -> str:
         """Return a completed response, or raise if generation is unfinished."""
-        return _run("retrieve", "--handle", self.handle, "--request-id", request_id)["response"]
+        result = _run("retrieve", "--handle", self.handle, "--request-id", request_id)
+        if "response" not in result:
+            raise ConversationError(result.get("state", "failed"), "Response is not available")
+        return result["response"]
 
     def disconnect(self) -> None:
         """Release the local handle without closing or deleting its conversation."""
@@ -64,7 +113,11 @@ def _run(*args: str, stdin: str | None = None) -> dict[str, Any]:
     result = subprocess.run(["node", str(script), *args], input=stdin, text=True,
                             capture_output=True, encoding="utf-8", cwd=script.parent)
     if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "Persistent ChatGPT operation failed")
+        try:
+            error = json.loads(result.stderr.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            error = {}
+        raise ConversationError(error.get("state", "failed"), error.get("error", "Persistent ChatGPT operation failed"))
     try:
         return json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

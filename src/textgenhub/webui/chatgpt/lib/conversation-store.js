@@ -4,7 +4,8 @@ export function conversationIdFrom(value) {
   try {
     const url = new URL(value.includes('://') ? value : `https://chatgpt.com/c/${value}`);
     const match = url.pathname.match(/^\/c\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/?$/i);
-    return ['chatgpt.com', 'chat.openai.com'].includes(url.hostname.toLowerCase()) ? match?.[1] || null : null;
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+      ['chatgpt.com', 'chat.openai.com'].includes(url.hostname.toLowerCase()) ? match?.[1]?.toLowerCase() || null : null;
   } catch { return null; }
 }
 

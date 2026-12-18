@@ -127,3 +127,5 @@ poetry run textgenhub chatgpt --session 0 --delete-conversation 01234567-89ab-cd
 ```
 
 The first command creates and deletes a fresh conversation; the second deletes only the specified conversation. Add `--close` to close the browser afterwards. Failed deletion produces a nonzero exit.
+
+See [Long-running persistent conversations](persistent-recovery.md) for recovery, monitoring, and Windows acceptance.

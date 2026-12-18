@@ -51,7 +51,7 @@ export function acquireAttemptLock(lockPath) {
     } catch { return false; }
   }
   try { mark('acquired'); } catch (error) { try {fs.closeSync(fd);} catch {} throw error; }
-  return {mark,releaseIfSafe};
+  return {owner,mark,releaseIfSafe};
 }
 
 const NEXT_PHASES = {
@@ -101,6 +101,33 @@ export function inspectAttemptLock(lockPath) {
   if (!ownerGone(last.pid)) return {state:'owner_active_or_unknown',phase:last.phase,journal_sha256,recovery_permitted:false};
   const safe=['acquired','finished'].includes(last.phase);
   return {state:safe?'locally_reconcilable':'remote_outcome_uncertain',phase:last.phase,journal_sha256,recovery_permitted:safe};
+}
+
+// Only the persistent request journal can authorize recovery of its own
+// interrupted submission. Archiving never authorizes replay.
+export function reconcilePersistentLock(lockPath, owner) {
+  if (!owner) throw new Error('Persistent lock ownership is unknown');
+  const guard = lockPath + '.recovery';
+  const fd = fs.openSync(guard, 'wx', 0o600);
+  try {
+    const evidence = readEvidence(lockPath);
+    if (evidence.last.owner !== owner || evidence.last.phase !== 'submission_uncertain' ||
+        !ownerGone(evidence.last.pid)) throw new Error('Persistent lock recovery denied');
+    const archive = lockPath + '.persistent.' + owner + '.json';
+    const payload = JSON.stringify({ owner, replayPermitted: false, journal: evidence.bytes.trim().split('\n').map(JSON.parse) }) + '\n';
+    let archiveFd;
+    try {
+      archiveFd = fs.openSync(archive, 'wx', 0o600);
+      fs.writeFileSync(archiveFd, payload);
+      fs.fsyncSync(archiveFd);
+    } catch (error) {
+      if (error.code !== 'EEXIST' || fs.readFileSync(archive, 'utf8') !== payload) throw error;
+    } finally { if (archiveFd !== undefined) fs.closeSync(archiveFd); }
+    const current = readEvidence(lockPath);
+    if (current.stat.ino !== evidence.stat.ino || current.stat.dev !== evidence.stat.dev ||
+        current.bytes !== evidence.bytes || !ownerGone(evidence.last.pid)) throw new Error('Persistent lock changed');
+    fs.unlinkSync(lockPath);
+  } finally { fs.closeSync(fd); fs.unlinkSync(guard); }
 }
 
 // Serialize recoverers independently of the original exclusive session lock.

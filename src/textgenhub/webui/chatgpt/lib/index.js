@@ -335,7 +335,7 @@ async function getArticleCount(page) {
 
 export { getArticleCount, prepareComposerAndSubmit };
 
-async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed) {
+async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed, beforeSubmit = null) {
   const composerSelectors = [
     '[contenteditable="true"]#prompt-textarea',
     '[contenteditable="true"][data-testid="composerInput"]',
@@ -431,6 +431,7 @@ async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed) {
   await typeWithDelay(page, prompt, activeComposerSelector, typingSpeed);
   if (debug) console.log(`[DEBUG] Typed prompt: ${prompt}`);
 
+  if (beforeSubmit) await beforeSubmit();
   await page.keyboard.press('Enter');
   if (debug) console.log('[DEBUG] Pressed Enter');
 
