@@ -333,6 +333,8 @@ async function getArticleCount(page) {
   });
 }
 
+export { getArticleCount, prepareComposerAndSubmit };
+
 async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed) {
   const composerSelectors = [
     '[contenteditable="true"]#prompt-textarea',

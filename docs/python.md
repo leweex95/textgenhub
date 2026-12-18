@@ -21,6 +21,28 @@ response = deepseek.ask("Write a Python function", model="deepseek-flash")
 
 ChatGPT is a web UI provider with session support.
 
+### Persistent addressed conversations
+
+`Conversation` keeps a small handle and request journal in TextGenHub's application data directory. Pass the handle to a newly constructed object after your own process restarts. `submit` returns after dispatch and does not wait for generation; call `status` and then `retrieve` separately. Create returns a local handle because ChatGPT assigns the actual conversation URL when its first prompt is submitted.
+
+```python
+from textgenhub.webui.chatgpt import Conversation
+
+# Create a managed conversation or attach to a manually created /c/ URL or ID.
+conversation = Conversation.create(session=0)
+# conversation = Conversation.attach("https://chatgpt.com/c/01234567-89ab-cdef-0123-456789abcdef", session=0)
+handle = conversation.handle  # Persist this string in your application.
+conversation.submit("Remember the number 41 for my next request.", request_id="job-2026-001")
+
+# In a later process:
+conversation = Conversation(handle, session=0)
+print(conversation.status("job-2026-001"))
+answer = conversation.retrieve("job-2026-001")  # raises until complete
+conversation.disconnect()  # leaves the ChatGPT conversation intact
+```
+
+Request IDs must be unique within a conversation. An interrupted or uncertain submission is never replayed automatically. Only one operation may use a configured browser session at a time.
+
 ## Web UI Providers
 
 Supports: `chatgpt`, `deepseek`, `perplexity`, `grok`

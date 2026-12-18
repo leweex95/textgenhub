@@ -17,6 +17,21 @@ poetry run textgenhub <provider> [options]
 | Ollama | `textgenhub ollama` | Ollama running |
 | DeepSeek API | `textgenhub deepseek-api` | API key |
 
+## Persistent ChatGPT conversations
+
+These commands use the configured authenticated ChatGPT browser session and persist conversation handles and request status across invocations. `create` makes a local handle; ChatGPT assigns the real conversation ID after the first prompt. `attach` accepts a manual conversation UUID or `/c/` URL.
+
+```powershell
+poetry run textgenhub conversation create --session 0
+poetry run textgenhub conversation attach https://chatgpt.com/c/01234567-89ab-cdef-0123-456789abcdef --session 0
+poetry run textgenhub conversation submit --handle HANDLE --request-id request-001 --prompt "Remember 41"
+poetry run textgenhub conversation status --handle HANDLE --request-id request-001
+poetry run textgenhub conversation retrieve --handle HANDLE --request-id request-001
+poetry run textgenhub conversation disconnect --handle HANDLE
+```
+
+Submission and retrieval are separate commands, so they can run in different caller processes. A duplicate request ID or unresolved submission is rejected to prevent a silent replay. Disconnect only releases the TextGenHub handle; it does not delete the conversation. See [Windows browser acceptance](windows-conversation-acceptance.md) for a manual authenticated-browser check.
+
 ## All Options
 
 | Option | Description | Providers |
