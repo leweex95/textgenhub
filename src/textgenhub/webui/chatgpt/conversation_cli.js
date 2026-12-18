@@ -18,6 +18,10 @@ const registryPath = process.env.TEXTGENHUB_CONVERSATIONS || path.join(path.dirn
 function readRegistry() { try { return JSON.parse(fs.readFileSync(registryPath, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return { conversations: {} }; throw e; } }
 function writeRegistry(data) { fs.mkdirSync(path.dirname(registryPath), { recursive: true }); const temp = registryPath + '.' + process.pid + '.tmp'; fs.writeFileSync(temp, JSON.stringify(data, null, 2), { mode: 0o600 }); fs.renameSync(temp, registryPath); }
 const parseConversation = conversationIdFrom;
+function isChatGPTPage(page) {
+  try { return ['chatgpt.com', 'chat.openai.com'].includes(new URL(page.url()).hostname.toLowerCase()); }
+  catch { return false; }
+}
 function getSession(index) { const data = JSON.parse(fs.readFileSync(sessionsPath, 'utf8')); const s = (data.sessions || []).find(x => x.index === index); if (!s) throw new Error('Configured ChatGPT session not found'); return s; }
 async function connected(session) {
   const port = session.debugPort || 9222;
@@ -49,8 +53,8 @@ async function main() {
     ({ browser } = await connected(session));
     const pages = await browser.pages();
     let page = pages.find(p => parseConversation(p.url()) === item.conversationId);
-    if (!page && item.conversationId) { page = pages.find(p => new URL(p.url()).hostname.endsWith('chatgpt.com')) || await browser.newPage(); await page.goto(`https://chatgpt.com/c/${item.conversationId}`, { waitUntil: 'domcontentloaded' }); }
-    if (!page) page = pages.find(p => new URL(p.url()).hostname.endsWith('chatgpt.com')) || await browser.newPage();
+    if (!page && item.conversationId) { page = pages.find(isChatGPTPage) || await browser.newPage(); await page.goto(`https://chatgpt.com/c/${item.conversationId}`, { waitUntil: 'domcontentloaded' }); }
+    if (!page) page = pages.find(isChatGPTPage) || await browser.newPage();
     if (command === 'submit' && !item.conversationId) {
       await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded' });
       if (parseConversation(page.url())) throw new Error('Could not establish a new conversation for this handle');
