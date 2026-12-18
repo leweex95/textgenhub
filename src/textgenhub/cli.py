@@ -313,6 +313,23 @@ def main():
     init_parser = sessions_subparsers.add_parser("init", help="Create a new session (opens browser for login)")
     init_parser.add_argument("--index", type=int, help="Specific session index to create or regenerate")
 
+    conversation_parser = subparsers.add_parser("conversation", help="Manage persistent, explicitly addressed ChatGPT conversations")
+    conversation_subparsers = conversation_parser.add_subparsers(dest="conversation_action", required=True)
+    create_conversation = conversation_subparsers.add_parser("create", help="Create a persistent conversation handle")
+    create_conversation.add_argument("--session", type=int, default=0)
+    attach_conversation = conversation_subparsers.add_parser("attach", help="Attach to a ChatGPT conversation URL or UUID")
+    attach_conversation.add_argument("target")
+    attach_conversation.add_argument("--session", type=int, default=0)
+    submit_conversation = conversation_subparsers.add_parser("submit", help="Submit one prompt using a unique request ID")
+    submit_conversation.add_argument("--handle", required=True)
+    submit_conversation.add_argument("--request-id", required=True)
+    submit_conversation.add_argument("--prompt", required=True)
+    for action in ("status", "retrieve", "disconnect"):
+        op = conversation_subparsers.add_parser(action)
+        op.add_argument("--handle", required=True)
+        if action != "disconnect":
+            op.add_argument("--request-id", required=True)
+
     # ChatGPT subcommand
     chatgpt_parser = subparsers.add_parser("chatgpt", help="ChatGPT via OpenAI")
     chatgpt_parser.add_argument("--prompt", required=False, help="Prompt to send to ChatGPT (uses rotating questions if not provided)")
@@ -427,6 +444,28 @@ def main():
 
             sessions_parser.print_help()
             sys.exit(1)
+
+        if args.provider == "conversation":
+            from textgenhub.webui.chatgpt import Conversation
+            if args.conversation_action == "create":
+                client = Conversation.create(session=args.session)
+                print(json.dumps({"handle": client.handle}))
+            elif args.conversation_action == "attach":
+                client = Conversation.attach(args.target, session=args.session)
+                print(json.dumps({"handle": client.handle}))
+            else:
+                client = Conversation(args.handle)
+                if args.conversation_action == "submit":
+                    result = client.submit(args.prompt, args.request_id)
+                    print(json.dumps(result))
+                elif args.conversation_action == "status":
+                    print(json.dumps(client.status(args.request_id)))
+                elif args.conversation_action == "retrieve":
+                    print(client.retrieve(args.request_id))
+                else:
+                    client.disconnect()
+                    print(json.dumps({"handle": client.handle, "disconnected": True}))
+            sys.exit(0)
 
         if args.provider == "chatgpt":
             if args.delete_chat and not args.prompt:

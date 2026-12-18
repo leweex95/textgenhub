@@ -20,7 +20,9 @@ export function acquireAttemptLock(lockPath) {
     const transitions = {
       unknown: ['acquired'],
       acquired: ['submission_uncertain', 'deletion_uncertain'],
-      submission_uncertain: ['response_observed'],
+      // A persistent submission operation can finish after the UI accepts the
+      // prompt while generation remains pending in the conversation registry.
+      submission_uncertain: ['response_observed', 'finished'],
       response_observed: ['deletion_uncertain', 'finished'],
       deletion_uncertain: ['finished'],
       finished: [],
@@ -54,7 +56,7 @@ export function acquireAttemptLock(lockPath) {
 
 const NEXT_PHASES = {
   acquired: ['submission_uncertain', 'deletion_uncertain'],
-  submission_uncertain: ['response_observed'],
+  submission_uncertain: ['response_observed', 'finished'],
   response_observed: ['deletion_uncertain', 'finished'],
   deletion_uncertain: ['finished'],
   finished: [],

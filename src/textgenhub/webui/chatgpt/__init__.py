@@ -1,4 +1,5 @@
 from .chatgpt import ask, close, delete_chat
+from .conversation import Conversation
 
 
 class ChatGPT:
@@ -15,4 +16,4 @@ class ChatGPT:
         return delete_chat(conversation_id, session)
 
 
-__all__ = ["ask", "close", "delete_chat", "ChatGPT"]
+__all__ = ["ask", "close", "delete_chat", "ChatGPT", "Conversation"]
