@@ -48,6 +48,16 @@ class Conversation:
         data = _run("attach", flag, conversation, "--session", str(session))
         return cls(data["handle"], session=session)
 
+    @staticmethod
+    def list() -> dict[str, Any]:
+        """Inspect registered handles and request metadata without opening a browser."""
+        return _run("list")
+
+    @staticmethod
+    def health() -> dict[str, Any]:
+        """Return content-free local registry health counts."""
+        return _run("health")
+
     def submit(self, prompt: str, request_id: str) -> dict[str, Any]:
         """Submit once and return immediately; response retrieval is separate."""
         if not prompt or not request_id:
@@ -78,7 +88,7 @@ class Conversation:
         while True:
             status = self.status(request_id, stable_seconds=stable_seconds, stall_seconds=stall_seconds)
             state = status["state"]
-            if status.get("reason") in ("conversation_identity_unknown", "history_changed", "legacy_request_unverifiable"):
+            if status.get("reason") in ("conversation_identity_unknown", "history_changed", "legacy_request_unverifiable", "duplicate_user_turn", "identity_mismatch"):
                 return status
             if state == "service_unavailable" or (state == "conversation_unavailable" and
                                                    status.get("permanent") is False):

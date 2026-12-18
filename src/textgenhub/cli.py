@@ -315,6 +315,8 @@ def main():
 
     conversation_parser = subparsers.add_parser("conversation", help="Manage persistent, explicitly addressed ChatGPT conversations")
     conversation_subparsers = conversation_parser.add_subparsers(dest="conversation_action", required=True)
+    for action in ("list", "health"):
+        conversation_subparsers.add_parser(action, help=f"Inspect persistent conversation {action}")
     create_conversation = conversation_subparsers.add_parser("create", help="Create a persistent conversation handle")
     create_conversation.add_argument("--session", type=int, default=0)
     attach_conversation = conversation_subparsers.add_parser("attach", help="Attach to a ChatGPT conversation URL or UUID")
@@ -453,7 +455,9 @@ def main():
 
         if args.provider == "conversation":
             from textgenhub.webui.chatgpt import Conversation
-            if args.conversation_action == "create":
+            if args.conversation_action in ("list", "health"):
+                print(json.dumps(getattr(Conversation, args.conversation_action)()))
+            elif args.conversation_action == "create":
                 client = Conversation.create(session=args.session)
                 print(json.dumps({"handle": client.handle}))
             elif args.conversation_action == "attach":
@@ -635,7 +639,7 @@ def main():
 
         log_error(f"Operation failed: {error_type}", error_message=str(e))
 
-        print(f"\n❌ {error_info['title']}", file=sys.stderr)
+        print(f"\nâťŚ {error_info['title']}", file=sys.stderr)
         print(f"{error_info['description']}", file=sys.stderr)
         print(f"Recovery: {error_info['recovery']}\n", file=sys.stderr)
 

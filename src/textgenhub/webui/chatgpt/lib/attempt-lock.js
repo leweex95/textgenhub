@@ -130,6 +130,15 @@ export function reconcilePersistentLock(lockPath, owner) {
   } finally { fs.closeSync(fd); fs.unlinkSync(guard); }
 }
 
+// Read the journal once before attempting recovery of its exact registered owner.
+export function reconcileRegisteredPersistentLock(lockPath, owners) {
+  let evidence;
+  try { evidence = readEvidence(lockPath); } catch { return false; }
+  if (evidence.last.phase !== 'submission_uncertain' || !owners.includes(evidence.last.owner) ||
+      !ownerGone(evidence.last.pid)) return false;
+  try { reconcilePersistentLock(lockPath, evidence.last.owner); return true; } catch { return false; }
+}
+
 // Serialize recoverers independently of the original exclusive session lock.
 // Archive the exact content-free evidence before unlinking, and never retry
 // the original invocation. A crash or competing owner fails closed.
