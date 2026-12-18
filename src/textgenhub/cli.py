@@ -324,11 +324,17 @@ def main():
     submit_conversation.add_argument("--handle", required=True)
     submit_conversation.add_argument("--request-id", required=True)
     submit_conversation.add_argument("--prompt", required=True)
-    for action in ("status", "retrieve", "disconnect"):
+    for action in ("status", "retrieve", "disconnect", "reconcile", "wait"):
         op = conversation_subparsers.add_parser(action)
         op.add_argument("--handle", required=True)
         if action != "disconnect":
             op.add_argument("--request-id", required=True)
+        if action in ("status", "reconcile", "wait"):
+            op.add_argument("--stable-seconds", type=float, default=10)
+            op.add_argument("--stall-seconds", type=float, default=120)
+        if action == "wait":
+            op.add_argument("--timeout", type=float, default=86400)
+            op.add_argument("--poll-interval", type=float, default=5)
 
     # ChatGPT subcommand
     chatgpt_parser = subparsers.add_parser("chatgpt", help="ChatGPT via OpenAI")
@@ -462,6 +468,11 @@ def main():
                     print(json.dumps(client.status(args.request_id)))
                 elif args.conversation_action == "retrieve":
                     print(client.retrieve(args.request_id))
+                elif args.conversation_action in ("status", "reconcile", "wait"):
+                    options = dict(stable_seconds=args.stable_seconds, stall_seconds=args.stall_seconds)
+                    if args.conversation_action == "wait":
+                        options.update(timeout=args.timeout, poll_interval=args.poll_interval)
+                    print(json.dumps(getattr(client, args.conversation_action)(args.request_id, **options)))
                 else:
                     client.disconnect()
                     print(json.dumps({"handle": client.handle, "disconnected": True}))
@@ -615,6 +626,9 @@ def main():
                 print(json.dumps(result, indent=2))
 
     except Exception as e:
+        if getattr(args, "provider", None) == "conversation" and hasattr(e, "state"):
+            print(json.dumps({"state": e.state, "error": str(e)}), file=sys.stderr)
+            sys.exit(1)
         # Categorize and handle error
         error_type = categorize_error(str(e))
         error_info = get_error_message(error_type)

@@ -1,93 +1,273 @@
 #!/usr/bin/env node
-// Persistent conversation operations reuse the established Puppeteer session,
-// browser lock, and composer/scraper. Registry records contain IDs and request
-// metadata only; prompt/response bodies stay out of durable metadata.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { acquireAttemptLock } from './lib/attempt-lock.js';
-import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, scrapeResponse, getArticleCount, prepareComposerAndSubmit } from './lib/index.js';
-import { conversationIdFrom, createHandle, attachHandle, beginRequest, assertIdentity } from './lib/conversation-store.js';
+import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock } from './lib/attempt-lock.js';
+import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit, scrapeResponse } from './lib/index.js';
+import { conversationIdFrom, createHandle, attachHandle, assertIdentity } from './lib/conversation-store.js';
+import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState } from './lib/request-lifecycle.js';
 
-const root = path.dirname(fileURLToPath(import.meta.url));
 const sessionsPath = process.platform === 'win32'
-  ? path.join(process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || 'C:\\Users\\Default', 'AppData', 'Local'), 'textgenhub', 'sessions.json')
+  ? path.join(process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE, 'AppData', 'Local'), 'textgenhub', 'sessions.json')
   : path.join(process.env.HOME || '/tmp', '.local/share/textgenhub/sessions.json');
 const registryPath = process.env.TEXTGENHUB_CONVERSATIONS || path.join(path.dirname(sessionsPath), 'conversations.json');
-
-function readRegistry() { try { return JSON.parse(fs.readFileSync(registryPath, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return { conversations: {} }; throw e; } }
-function writeRegistry(data) { fs.mkdirSync(path.dirname(registryPath), { recursive: true }); const temp = registryPath + '.' + process.pid + '.tmp'; fs.writeFileSync(temp, JSON.stringify(data, null, 2), { mode: 0o600 }); fs.renameSync(temp, registryPath); }
-const parseConversation = conversationIdFrom;
-function isChatGPTPage(page) {
-  try { return ['chatgpt.com', 'chat.openai.com'].includes(new URL(page.url()).hostname.toLowerCase()); }
-  catch { return false; }
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+function readRegistry() {
+  try { return JSON.parse(fs.readFileSync(registryPath, 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return { conversations: {} }; throw error; }
 }
-function getSession(index) { const data = JSON.parse(fs.readFileSync(sessionsPath, 'utf8')); const s = (data.sessions || []).find(x => x.index === index); if (!s) throw new Error('Configured ChatGPT session not found'); return s; }
+function writeRegistry(data) {
+  const temp = registryPath + '.' + process.pid + '.tmp';
+  const fd = fs.openSync(temp, 'w', 0o600);
+  try { fs.writeFileSync(fd, JSON.stringify(data)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(temp, registryPath);
+}
+async function registryLock() {
+  fs.mkdirSync(path.dirname(registryPath), { recursive: true });
+  const file = registryPath + '.lock';
+  for (let i = 0; i < 50; i++) {
+    try { return acquireAttemptLock(file); }
+    catch (error) {
+      if (inspectAttemptLock(file).recovery_permitted) {
+        try { reconcileAttemptLock(file); } catch {}
+      } else if (!fs.existsSync(file)) throw error;
+      await sleep(100);
+    }
+  }
+  throw new Error('Persistent registry is busy');
+}
+function getSession(index) {
+  const sessions = JSON.parse(fs.readFileSync(sessionsPath, 'utf8')).sessions || [];
+  const session = sessions.find(s => s.index === index);
+  if (!session) throw new Error('Configured ChatGPT session not found');
+  return session;
+}
 async function connected(session) {
   const port = session.debugPort || 9222;
-  try { return { ...(await connectToExistingChrome({ browserURL: `http://127.0.0.1:${port}` })), launched: false }; }
-  catch { const result = await launchControlledChromium({ userDataDir: session.userDataDir, debugPort: port, headless: false }); return { ...result, launched: true }; }
+  try {
+    return await connectToExistingChrome({ browserURL: 'http://127.0.0.1:' + port, createPageIfMissing: true });
+  } catch {
+    return await launchControlledChromium({ userDataDir: session.userDataDir, debugPort: port, headless: false });
+  }
 }
-function record(registry, id) { const item = registry.conversations[id]; if (!item) throw new Error('Persistent conversation handle not found'); return item; }
-
+async function verifyProfile(browser, session) {
+  if (!session.userDataDir) throw fail('service_unavailable', 'profile_not_configured');
+  const diagnostic = await browser.newPage();
+  try {
+    await diagnostic.goto('chrome://version/', { waitUntil: 'domcontentloaded', timeout: 10000 });
+    const profile = await diagnostic.$eval('#profile_path', e => e.textContent.trim());
+    const actual = path.resolve(path.dirname(profile));
+    const expected = path.resolve(session.userDataDir);
+    if ((process.platform === 'win32' ? actual.toLowerCase() : actual) !==
+        (process.platform === 'win32' ? expected.toLowerCase() : expected))
+      throw fail('service_unavailable', 'profile_mismatch');
+  } finally { await diagnostic.close().catch(() => {}); }
+}
+async function snapshot(page) {
+  return page.evaluate(() => {
+    const alerts = [...document.querySelectorAll('[role="alert"], [role="alertdialog"]')]
+      .map(e => e.innerText || '').join(' ').toLowerCase();
+    let problem = null;
+    if (/usage limit|reached.*limit|try again after|too many requests/.test(alerts)) problem = 'usage_limit_reached';
+    else if (/context (window|length)|conversation is too long|maximum.*(length|tokens)/.test(alerts)) problem = 'context_exhausted';
+    else if (/conversation (not found|unavailable)|unable to load conversation/.test(alerts)) problem = 'conversation_unavailable';
+    else if (/generation failed|response failed|error generating response/.test(alerts)) problem = 'failed';
+    else if (/something went wrong|service unavailable|network error/.test(alerts)) problem = 'service_unavailable';
+    const nodes = [...document.querySelectorAll('main [data-message-author-role]')];
+    const turns = nodes.map(e => ({ role: e.getAttribute('data-message-author-role'), text: (e.innerText || e.textContent || '').trim() }))
+      .filter(t => ['user', 'assistant'].includes(t.role));
+    return { turns, problem, generating: !!document.querySelector('button[aria-label*="Stop streaming"],button[data-testid="stop-button"],button[aria-label="Stop generating"]') };
+  });
+}
+function result(handle, requestId, item, state, extra = {}) {
+  // Keep the original T1 status spelling for existing callers.
+  return { handle, requestId, conversationId: item.conversationId, state,
+    status: state === 'completed' ? 'complete' : state, ...extra };
+}
+function fail(state, reason) {
+  return Object.assign(new Error(reason), { state });
+}
+async function openPage(browser, item, fresh) {
+  let page;
+  if (item.conversationId) {
+    page = (await browser.pages()).find(p => conversationIdFrom(p.url()) === item.conversationId);
+    if (!page) {
+      page = await browser.newPage();
+      const response = await page.goto('https://chatgpt.com/c/' + item.conversationId, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      if (response?.status() >= 500) throw fail('service_unavailable', 'service_error');
+      if (response?.status() === 404 || response?.status() === 410) throw fail('conversation_unavailable', 'conversation_not_found');
+    }
+    await ensureLoggedIn(page);
+    if (conversationIdFrom(page.url()) !== item.conversationId) throw fail('conversation_unavailable', 'identity_mismatch');
+    await page.waitForSelector('main [data-message-author-role]', { timeout: 15000 });
+  } else {
+    if (!fresh) throw fail('submission_outcome_uncertain', 'conversation_identity_unknown');
+    page = await browser.newPage();
+    await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await ensureLoggedIn(page);
+    if (page.url() !== 'https://chatgpt.com/') throw fail('conversation_unavailable', 'fresh_page_unverified');
+  }
+  return page;
+}
+function migrate(req) {
+  if (req.state) return req;
+  req.state = ({ complete: 'completed', submitted: 'submitted', uncertain: 'submission_outcome_uncertain' })[req.status] || 'submission_outcome_uncertain';
+  return req;
+}
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   const options = Object.fromEntries(args.reduce((acc, arg, i) => { if (arg.startsWith('--')) acc.push([arg.slice(2), args[i + 1]]); return acc; }, []));
-  let registry = readRegistry();
-  if (command === 'create') {
-    const item = createHandle(registry, Number(options.session || 0)); writeRegistry(registry); console.log(JSON.stringify({ handle: item.handle })); return;
-  }
-  if (command === 'attach') {
-    const value = options.url || options.id;
-    const item = attachHandle(registry, value, Number(options.session || 0)); writeRegistry(registry); console.log(JSON.stringify({ handle: item.handle, conversationId: item.conversationId })); return;
-  }
-  const handle = options.handle;
-  if (!handle) throw new Error('--handle is required');
-  let item = record(registry, handle);
-  if (command === 'disconnect') { item.connected = false; writeRegistry(registry); console.log(JSON.stringify({ handle, disconnected: true })); return; }
-  const session = getSession(item.session);
-  const port = session.debugPort || 9222;
-  const lock = acquireAttemptLock(sessionsPath + '.' + port + '.lock');
-  let browser;
+  const guard = await registryLock();
+  let browserLock, browser;
   try {
-    ({ browser } = await connected(session));
-    const pages = await browser.pages();
-    let page = pages.find(p => parseConversation(p.url()) === item.conversationId);
-    if (!page && item.conversationId) { page = pages.find(isChatGPTPage) || await browser.newPage(); await page.goto(`https://chatgpt.com/c/${item.conversationId}`, { waitUntil: 'domcontentloaded' }); }
-    if (!page) page = pages.find(isChatGPTPage) || await browser.newPage();
-    if (command === 'submit' && !item.conversationId) {
-      await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded' });
-      if (parseConversation(page.url())) throw new Error('Could not establish a new conversation for this handle');
+    const registry = readRegistry();
+    const save = () => writeRegistry(registry);
+    if (command === 'create' || command === 'attach') {
+      const session = Number(options.session || 0);
+      if (!Number.isSafeInteger(session) || session < 0) throw new Error('Invalid session');
+      const item = command === 'create' ? createHandle(registry, session) : attachHandle(registry, options.url || options.id, session);
+      save(); return { handle: item.handle, conversationId: item.conversationId };
     }
-    await ensureLoggedIn(page);
-    const currentId = parseConversation(page.url());
-    assertIdentity(item, currentId);
+    const handle = options.handle;
+    if (!handle || !Object.hasOwn(registry.conversations, handle)) throw new Error('Persistent conversation handle not found');
+    const item = registry.conversations[handle];
+    if (command === 'disconnect') { item.connected = false; save(); return { handle, disconnected: true }; }
+    if (!['submit', 'status', 'retrieve'].includes(command)) throw new Error('Unknown conversation command');
+    const id = options['request-id'];
+    if (!id) throw new Error('Request ID is required');
+    let req = Object.hasOwn(item.requests, id) ? migrate(item.requests[id]) : null;
+    if (command !== 'submit' && !req) throw new Error('Request ID not found');
     if (command === 'submit') {
-      const requestId = options['request-id']; const prompt = fs.readFileSync(0, 'utf8');
-      if (!requestId) throw new Error('--request-id is required');
-      const initialCount = await getArticleCount(page);
-      beginRequest(item, requestId, initialCount); writeRegistry(registry);
-      lock.mark('submission_uncertain');
-      await prepareComposerAndSubmit(page, prompt, false, null);
-      const afterId = parseConversation(page.url());
-      if (item.conversationId && afterId !== item.conversationId) throw new Error('Conversation identity changed during submission');
-      if (!item.conversationId) { if (!afterId) throw new Error('ChatGPT did not assign a conversation URL after submission'); item.conversationId = afterId; item.conversationUrl = `https://chatgpt.com/c/${afterId}`; }
-      item.requests[requestId].status = 'submitted'; item.requests[requestId].conversationId = afterId; writeRegistry(registry); lock.mark('finished');
-      console.log(JSON.stringify({ handle, conversationId: afterId, requestId, status: 'submitted' })); return;
+      if (req) throw fail(req.state === 'submission_outcome_uncertain' ? req.state : 'failed', 'Request ID already exists; refusing replay');
+      // Different handles for the same conversation share the same admission rule.
+      for (const other of Object.values(registry.conversations)) {
+        if (other !== item && item.conversationId && other.conversationId === item.conversationId && Object.hasOwn(other.requests, id))
+          throw fail('failed', 'Request ID already exists; refusing replay');
+        if (other !== item && item.conversationId && other.conversationId === item.conversationId &&
+            Object.values(other.requests).some(r => !['completed', 'complete', 'failed'].includes(r.state || r.status)))
+          throw fail('submission_outcome_uncertain', 'Conversation has an outstanding request');
+      }
+    } else {
+      if (req.state === 'prepared') {
+        transition(req, 'failed');
+        save();
+      }
+      if (req.state === 'completed' && typeof req.response === 'string')
+        return command === 'retrieve' ? { ...result(handle, id, item, 'completed'), response: req.response } : result(handle, id, item, 'completed');
+      if (req.state === 'failed') return result(handle, id, item, 'failed');
+      if (!item.conversationId || (req.conversationId && req.conversationId !== item.conversationId))
+        return result(handle, id, item, 'submission_outcome_uncertain', { reason: 'conversation_identity_unknown' });
     }
-    if (command === 'status' || command === 'retrieve') {
-      const requestId = options['request-id']; const req = item.requests[requestId]; if (!req) throw new Error('Request ID not found');
-      if (req.conversationId !== item.conversationId || currentId !== item.conversationId) throw new Error('Conversation identity mismatch');
-      const text = await scrapeResponse(page, req.initialCount, false);
-      const sending = await page.evaluate(() => !!document.querySelector('button[aria-label*="Stop streaming"],button[data-testid="stop-button"]'));
-      const status = text && !sending ? 'complete' : sending ? 'generating' : req.status;
-      if (status === 'complete') { req.status = status; req.completedAt ||= new Date().toISOString(); writeRegistry(registry); }
-      if (command === 'status') console.log(JSON.stringify({ handle, requestId, conversationId: item.conversationId, status }));
-      else if (status !== 'complete') throw new Error('Response is not complete yet');
-      else console.log(JSON.stringify({ handle, requestId, conversationId: item.conversationId, response: text }));
-      return;
+    const session = getSession(item.session);
+    const lockPath = sessionsPath + '.' + (session.debugPort || 9222) + '.lock';
+    // Recover only the exact lock owned by this persisted persistent submission.
+    if (req?.lockOwner && fs.existsSync(lockPath)) {
+      try { reconcilePersistentLock(lockPath, req.lockOwner); } catch {}
     }
-    throw new Error('Unknown conversation command');
-  } finally { if (browser) { try { await browser.disconnect(); } catch {} } lock.releaseIfSafe(); }
+    if (fs.existsSync(lockPath) && inspectAttemptLock(lockPath).recovery_permitted) {
+      try { reconcileAttemptLock(lockPath); } catch {}
+    }
+    if (command !== 'submit' && retryDelay(item.breaker, Date.now()) > 0)
+      return result(handle, id, item, 'service_unavailable', { retryAfterMs: retryDelay(item.breaker, Date.now()) });
+    const attempts = command === 'submit' ? 1 : 3;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        browserLock = acquireAttemptLock(lockPath);
+        ({ browser } = await connected(session));
+        await verifyProfile(browser, session);
+        const page = await openPage(browser, item, command === 'submit' && !item.conversationId);
+        if (command === 'submit') {
+          const prompt = fs.readFileSync(0, 'utf8');
+          if (!prompt.trim()) throw fail('failed', 'Prompt is required');
+          const before = await snapshot(page);
+          if (before.problem) throw fail(before.problem, 'service_condition');
+          if (before.generating) throw fail('submission_outcome_uncertain', 'previous_generation_active');
+          if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
+          req = prepareRequest(item, id, prompt, turnBaseline(before));
+          req.lockOwner = browserLock.owner;
+          save();
+          transition(req, 'submission_outcome_uncertain');
+          save();
+          browserLock.mark('submission_uncertain');
+          await prepareComposerAndSubmit(page, prompt, false, null, async () => {
+            if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
+            else if (page.url() !== 'https://chatgpt.com/') throw new Error('Fresh conversation changed');
+            const current = await snapshot(page);
+            if (current.generating || current.problem || JSON.stringify(turnBaseline(current)) !== JSON.stringify(req.baseline))
+              throw new Error('Conversation changed before submission');
+          });
+          if (!item.conversationId) {
+            await page.waitForFunction(() => /^https:\/\/(chatgpt\.com|chat\.openai\.com)\/c\/[a-f0-9-]+/i.test(location.href),
+              { timeout: 30000 });
+            await page.waitForFunction(expected => [...document.querySelectorAll('main [data-message-author-role="user"]')]
+              .some(e => (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim() === expected),
+              { timeout: 15000 }, prompt.replace(/\s+/g, ' ').trim());
+          }
+          const afterId = conversationIdFrom(page.url());
+          if (!afterId || (item.conversationId && afterId !== item.conversationId))
+            throw fail('submission_outcome_uncertain', 'conversation_identity_unknown');
+          item.conversationId = afterId;
+          item.conversationUrl = 'https://chatgpt.com/c/' + afterId;
+          req.conversationId = afterId;
+          transition(req, 'submitted');
+          save();
+          browserLock.mark('finished');
+          return result(handle, id, item, 'submitted');
+        }
+        // T1 records have no prompt hash. Only already-complete T1 records
+        // may use the legacy scraper, and only on their exact conversation.
+        if (!req.promptHash) {
+          if (req.state !== 'completed') return result(handle, id, item, 'submission_outcome_uncertain', { reason: 'legacy_request_unverifiable' });
+          const response = await scrapeResponse(page, req.initialCount, false);
+          if (!response) throw fail('service_unavailable', 'legacy_response_missing');
+          req.response = response; save();
+          return command === 'retrieve' ? { ...result(handle, id, item, 'completed'), response } : result(handle, id, item, 'completed');
+        }
+        assertIdentity(item, conversationIdFrom(page.url()));
+        const observation = inspectTurns(req, await snapshot(page), Date.now(), duration(options['stable-ms'], 10000),
+          duration(options['stall-ms'], 120000));
+        if (observation.state === 'service_unavailable') throw fail('service_unavailable', 'malformed_or_unavailable_service');
+        if (observation.state === 'conversation_unavailable') throw fail('conversation_unavailable', 'conversation_temporarily_inaccessible');
+        applyObservation(req, observation);
+        if (observation.state === 'completed') {
+          delete item.breaker;
+          save();
+          return command === 'retrieve' ? { ...result(handle, id, item, 'completed'), response: req.response } : result(handle, id, item, 'completed');
+        }
+        delete item.breaker;
+        save();
+        if (command === 'retrieve') return result(handle, id, item, observation.state, { ...observation, ready: false });
+        return result(handle, id, item, observation.state, observation);
+      } catch (error) {
+        const state = error.state || classifyProblem(error);
+        if (error.state && ['profile_mismatch', 'profile_not_configured'].includes(error.message)) {
+          if (command === 'submit') throw fail(state, error.message);
+          return result(handle, id, item, state, { reason: error.message });
+        }
+        const temporaryConversation = state === 'conversation_unavailable' &&
+          ['conversation_temporarily_inaccessible', 'identity_mismatch'].includes(error.message);
+        if (state !== 'service_unavailable' && !temporaryConversation) {
+          if (command === 'submit') throw fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, error.message);
+          const observation = { state, reason: error.state ? error.message : 'authentication',
+            ...(state === 'conversation_unavailable' ? { permanent: error.message === 'conversation_not_found' } : {}) };
+          if (req) { observeState(req, observation); save(); }
+          return result(handle, id, item, state, observation);
+        }
+        item.breaker = recordOutage(item.breaker, Date.now());
+        if (req) observeState(req, { state, reason: error.state ? error.message : 'browser_operation_interrupted' });
+        save();
+        if (command === 'submit') throw fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, 'browser_operation_interrupted');
+        if (attempt === attempts - 1 || item.breaker.openUntil > Date.now())
+          return result(handle, id, item, state, { reason: 'browser_operation_interrupted',
+            ...(temporaryConversation ? { permanent: false } : {}), retryAfterMs: retryDelay(item.breaker, Date.now()) });
+      } finally {
+        if (browser) { try { await browser.disconnect(); } catch {} browser = null; }
+        if (browserLock) { browserLock.releaseIfSafe(); browserLock = null; }
+      }
+      await sleep(Math.min(2000, retryDelay(item.breaker, Date.now())));
+    }
+  } finally { guard.releaseIfSafe(); }
 }
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+main().then(value => console.log(JSON.stringify(value))).catch(error => {
+  console.error(JSON.stringify({ error: error.message, state: error.state || 'failed' }));
+  process.exitCode = 1;
+});
