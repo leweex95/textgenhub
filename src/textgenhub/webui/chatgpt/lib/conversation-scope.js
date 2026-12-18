@@ -47,8 +47,8 @@ export async function prepareScopedChat(page, scope, priorIds) {
         if (error.name !== 'TimeoutError') throw error;
       }
     }
-    // A missing/unavailable conversation can be replaced before any new submission.
-    priorIds.add(scope.conversationId);
+    // Never silently fork an existing caller-owned conversation.
+    throw new Error('Scoped conversation could not be restored; explicit new scope required');
   }
   await page.goto(HOME, nav);
   if (page.url() !== HOME) throw new Error('Could not open a fresh scoped conversation');

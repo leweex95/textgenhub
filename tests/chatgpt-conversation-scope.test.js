@@ -32,12 +32,10 @@ test('same scope resumes exact conversation even from another task tab', async (
   assert.throws(() => verifyScopedResponse(home + 'c/' + b, a, new Set()));
 });
 
-test('missing conversation falls back before submission', async () => {
+test('missing conversation fails before opening a fresh chat', async () => {
   const page = mockPage(home + 'c/' + a, true);
-  const prior = new Set();
-  assert.equal(await prepareScopedChat(page, { conversationId: a }, prior), null);
-  assert.ok(prior.has(a));
-  assert.deepEqual(page.visits, [home]);
+  await assert.rejects(prepareScopedChat(page, { conversationId: a }, new Set()), /could not be restored/);
+  assert.deepEqual(page.visits, []);
 });
 
 test('scope files isolate runs and malformed state fails closed', () => {
