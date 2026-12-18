@@ -164,3 +164,15 @@ before signing off.
 Implementation completion and green CI do not establish overnight acceptance.
 Final qualification remains pending until a real Windows-host report passes
 and its evidence is reviewed.
+
+## Windows live smoke evidence (2026-12-18)
+
+The merged candidate passed a short run with two distinct test conversations on
+one authenticated Chrome session. The report recorded 2 submitted, 2 completed,
+2 successful retrievals, 1 detected and recovered caller interruption, and zero
+identity violations, duplicate submissions, lost responses, restrictions or
+outages. An earlier attempt was blocked by an outstanding request; the existing
+requests were reconciled without replay before the successful smoke run.
+The report verdict is incomplete because the duration and browser fault criteria
+were not met. The browser contained unrelated tabs, so it was left open.
+The eight-hour qualification and browser restart acceptance remain pending.

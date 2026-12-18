@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2.0 — 2026-12-18
+
+- Add persistent addressed ChatGPT conversations with durable request state and separate submission and retrieval.
+- Add reconciliation, bounded monitoring, browser profile verification and uncertain-submission protection.
+- Support independent conversations, shared browser locking, content-free health reporting and a resumable Windows endurance runner.
+- Support the current ChatGPT transcript markup.
+- Windows T1 and T2 acceptance and a two-conversation live smoke test passed. Eight-hour qualification remains pending.
+
 ## 3.1.1 — 2026-12-18
 
 - Fail explicitly when a scoped ChatGPT conversation cannot be restored, preventing silent conversation forks.
