@@ -639,7 +639,7 @@ def main():
 
         log_error(f"Operation failed: {error_type}", error_message=str(e))
 
-        print(f"\nâťŚ {error_info['title']}", file=sys.stderr)
+        print(f"\n❌ {error_info['title']}", file=sys.stderr)
         print(f"{error_info['description']}", file=sys.stderr)
         print(f"Recovery: {error_info['recovery']}\n", file=sys.stderr)
 

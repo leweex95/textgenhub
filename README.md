@@ -2,7 +2,7 @@
 
 # TextGenHub
 
-A text generation hub for connecting to various LLMs â€” web-based browsers, local models, and cloud APIs â€” from Python or Node.js.
+A text generation hub for connecting to various LLMs — web-based browsers, local models, and cloud APIs — from Python or Node.js.
 
 ## Supported Providers
 
