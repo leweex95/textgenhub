@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.1 — 2026-12-18
+
+- Fail explicitly when a scoped ChatGPT conversation cannot be restored, preventing silent conversation forks.
+
 ## 3.1.0 — 2026-12-17
 
 - Add opt-in caller-owned ChatGPT conversation scopes through `TEXTGENHUB_CONVERSATION_SCOPE_FILE` and `delete_chat=False`.
