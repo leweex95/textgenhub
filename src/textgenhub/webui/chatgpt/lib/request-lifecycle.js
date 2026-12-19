@@ -113,9 +113,11 @@ export const baselineMatches = (request, turns) => baselineEnd(request, turns) >
 
 export function requestHydrated(request, turns) {
   const end = baselineEnd(request, turns);
-  return end >= 0 && turns.slice(end)
-    .some(t => t.role === 'user' && [request.promptHash, request.renderedPromptHash].includes(digest(t.text))) &&
-    turns.slice(end + 1).some(t => t.role === 'assistant');
+  if (end < 0) return false;
+  const added = turns.slice(end);
+  const last = added.at(-1);
+  return added[0]?.role === 'user' && [request.promptHash, request.renderedPromptHash].includes(digest(added[0].text)) &&
+    last?.role === 'assistant' && (last.intermediate === true || !!last.text?.trim());
 }
 
 export function submissionObserved(request, snapshot) {

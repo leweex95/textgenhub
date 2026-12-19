@@ -135,7 +135,7 @@ async function stableBaseline(page, item) {
 // After a browser restart the transcript can render incrementally. Wait for the
 // saved prefix and addressed user turn before classifying a changed history.
 async function requestSnapshot(page, item, req) {
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + 45000;
   let dom;
   do {
     dom = await snapshot(page, item);

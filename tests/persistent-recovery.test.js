@@ -26,6 +26,7 @@ describe('Persistent request recovery', function () {
     assert.equal(life.baselineMatches(request, baseline.slice(0, 1)), false);
     assert.equal(life.submissionObserved(request, snap(turns)), false);
     assert.equal(life.requestHydrated(request, turns), false);
+    assert.equal(life.requestHydrated(request, [...turns, { role: 'assistant', text: '' }]), false);
     assert.equal(life.requestHydrated(request, [...turns, assistant('answer')]), true);
     assert.equal(life.submissionObserved(request, snap([...turns, assistant('answer')])), true);
     assert.equal(life.submissionObserved(request, snap([...turns, assistant('answer'), user('new prompt')])), false);
