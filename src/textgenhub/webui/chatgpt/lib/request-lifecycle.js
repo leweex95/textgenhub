@@ -13,6 +13,7 @@ const transitions = {
   completed: [], failed: []
 };
 export const digest = text => createHash('sha256').update(String(text).replace(/\s+/g, ' ').trim()).digest('hex');
+export const renderedPromptDigest = text => digest(String(text).replace(/^ {0,3}(?:`{3,}|~{3,})[^\n]*$/gm, ''));
 export function transition(request, state, now = Date.now()) {
   if (request.state === state) return;
   if (!transitions[request.state]?.includes(state)) throw new Error('Invalid request transition');
@@ -27,6 +28,7 @@ export function prepareRequest(item, id, prompt, baseline, now = Date.now()) {
   if (Object.values(item.requests).some(r => !['completed', 'complete', 'failed'].includes(r.state || r.status)))
     throw new Error('Conversation has an outstanding request');
   const request = { state: 'prepared', createdAt: now, updatedAt: now, promptHash: digest(prompt),
+    renderedPromptHash: renderedPromptDigest(prompt),
     baseline, conversationId: item.conversationId, history: [{ state: 'prepared', at: now }] };
   item.requests[id] = request;
   return request;
@@ -40,25 +42,33 @@ export function inspectTurns(request, snapshot, now = Date.now(), stableMs = 100
     return { state: 'service_unavailable', reason: 'malformed_dom' };
   if (snapshot.problem && snapshot.problem !== 'failed') return { state: snapshot.problem };
   const turns = snapshot.turns;
-  const base = request.baseline;
-  if (!Array.isArray(base) || turns.length < base.length ||
-      base.some((hash, i) => digest(turns[i].role + ':' + turns[i].text) !== hash))
+  const end = baselineEnd(request, turns);
+  if (end < 0)
     return { state: 'submission_outcome_uncertain', reason: 'history_changed' };
-  const added = turns.slice(base.length);
-  if (added.filter(t => t.role === 'user' && digest(t.text) === request.promptHash).length > 1)
+  const added = turns.slice(end);
+  const matchesPrompt = t => t.role === 'user' &&
+    [request.promptHash, request.renderedPromptHash].includes(digest(t.text));
+  const matchingTurns = added.filter(matchesPrompt).length;
+  request.observedUserTurnCount = Math.max(request.observedUserTurnCount || 0, matchingTurns);
+  if (matchingTurns > 1)
     return { state: 'submission_outcome_uncertain', reason: 'duplicate_user_turn' };
-  if (!added.length || added[0].role !== 'user' || digest(added[0].text) !== request.promptHash ||
+  if (!added.length || !matchesPrompt(added[0]) ||
       added.slice(1).some(t => t.role === 'user'))
     return { state: 'submission_outcome_uncertain', reason: 'turn_not_verified' };
   if (snapshot.problem === 'failed' && !snapshot.generating) return { state: 'failed', reason: 'generation_failed' };
-  const answers = added.slice(1).filter(t => t.role === 'assistant' && t.text?.trim());
-  const response = answers.at(-1)?.text;
+  const answer = added.at(-1)?.role === 'assistant' ? added.at(-1) : null;
+  const response = answer?.text?.trim() ? answer.text : null;
   const hash = response ? digest(response) : null;
   if (hash !== request.lastHash) { request.lastHash = hash; request.lastChangeAt = now; }
   request.lastChangeAt ??= now;
   const idleMs = now - request.lastChangeAt;
-  if (response && !snapshot.generating && idleMs >= stableMs)
+  // An agent progress turn can pause without a visible stop button.
+  if (added.at(-1)?.intermediate === true)
+    return { state: 'generating', stalled: idleMs >= stallMs, idleMs };
+  if (response && answer.finished === true && !snapshot.generating && idleMs >= stableMs)
     return { state: 'completed', response };
+  if (!snapshot.generating && idleMs >= stableMs)
+    return { state: 'submission_outcome_uncertain', reason: 'completion_unverified', idleMs };
   return { state: 'generating', stalled: idleMs >= stallMs, idleMs };
 }
 export function applyObservation(request, observation, now = Date.now()) {
@@ -66,10 +76,59 @@ export function applyObservation(request, observation, now = Date.now()) {
   if (['generating', 'completed', 'failed'].includes(observation.state)) {
     if (request.state === 'submission_outcome_uncertain') transition(request, 'submitted', now);
     if (request.state !== observation.state) transition(request, observation.state, now);
-    if (observation.state === 'completed') request.response = observation.response;
+    if (observation.state === 'completed') {
+      request.response = observation.response;
+      request.completionEvidence = 'terminal_turn';
+    }
   }
 }
-export const turnBaseline = snapshot => snapshot.turns.map(t => digest(t.role + ':' + t.text));
+// Rendered assistant Markdown can change as code and diagrams hydrate. Stable
+// transcript keys identify prior assistant turns without depending on that markup.
+const turnFingerprint = t => digest(t.role + ':' +
+  (t.role === 'assistant' && t.identity ? 'id:' + t.identity : t.text));
+export const turnBaseline = snapshot => snapshot.turns.map(turnFingerprint);
+
+function fingerprintMatches(hash, turn) {
+  return !!turn && (turnFingerprint(turn) === hash || digest(turn.role + ':' + turn.text) === hash ||
+    (turn.legacyText && digest(turn.role + ':' + turn.legacyText) === hash));
+}
+
+// ChatGPT may virtualize older turns. Anchor the visible suffix to the saved
+// history using at least the preceding user and assistant identities.
+export function baselineEnd(request, turns) {
+  const base = request.baseline;
+  if (!Array.isArray(base) || !Array.isArray(turns)) return -1;
+  if (!base.length) return 0;
+  if (turns.length >= base.length && base.every((hash, i) => fingerprintMatches(hash, turns[i]))) return base.length;
+  const candidates = [];
+  for (let end = 2; end <= turns.length; end++) {
+    if (turns[end - 2].role !== 'user' || turns[end - 1].role !== 'assistant') continue;
+    let b = base.length - 1, t = end - 1, matched = 0;
+    while (b >= 0 && t >= 0 && fingerprintMatches(base[b], turns[t])) { b--; t--; matched++; }
+    if (matched >= 2 && (b < 0 || t < 0)) candidates.push(end);
+  }
+  return candidates.length === 1 ? candidates[0] : -1;
+}
+export const baselineMatches = (request, turns) => baselineEnd(request, turns) >= 0;
+
+export function requestHydrated(request, turns) {
+  const end = baselineEnd(request, turns);
+  if (end < 0) return false;
+  const added = turns.slice(end);
+  const last = added.at(-1);
+  return added[0]?.role === 'user' && [request.promptHash, request.renderedPromptHash].includes(digest(added[0].text)) &&
+    last?.role === 'assistant' && (last.intermediate === true || !!last.text?.trim());
+}
+
+export function submissionObserved(request, snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.turns) || snapshot.problem) return false;
+  const { turns } = snapshot;
+  const end = baselineEnd(request, turns);
+  if (end < 0 || turns.length <= end) return false;
+  const added = turns.slice(end);
+  return added[0]?.role === 'user' && [request.promptHash, request.renderedPromptHash].includes(digest(added[0].text)) &&
+    added.filter(t => t.role === 'user').length === 1 && added.some(t => t.role === 'assistant');
+}
 
 export function classifyProblem(error) {
   if (error?.name === 'LoginRequiredError' || error?.name === 'SessionInvalidError') return 'authentication_required';

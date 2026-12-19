@@ -1,6 +1,41 @@
 import pytest
+import subprocess
 
 from textgenhub.webui.chatgpt import Conversation, ConversationError
+from textgenhub.webui.chatgpt import conversation as transport
+
+
+def test_stalled_subprocess_is_bounded_and_submission_remains_uncertain(monkeypatch):
+    calls = []
+    monkeypatch.delenv("TEXTGENHUB_OPERATION_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.setattr(transport, "_ensure_node_deps", lambda **kwargs: None)
+
+    def stall(*args, **kwargs):
+        calls.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(transport.subprocess, "run", stall)
+    with pytest.raises(ConversationError) as error:
+        Conversation("handle").submit("prompt", "request")
+    assert error.value.state == "submission_outcome_uncertain"
+    assert calls == [300]
+    with pytest.raises(ConversationError) as error:
+        Conversation("handle").status("request", operation_timeout=2)
+    assert error.value.state == "service_unavailable"
+    assert calls == [300, 2]
+
+
+def test_wait_bounds_browser_operation_by_remaining_deadline(monkeypatch):
+    observed = []
+
+    def status(*args, **kwargs):
+        observed.append(kwargs["operation_timeout"])
+        return {"state": "completed"}
+
+    client = Conversation("handle")
+    monkeypatch.setattr(client, "status", status)
+    assert client.wait("request", timeout=3)["state"] == "completed"
+    assert 0 < observed[0] <= 3
 
 
 def test_wait_recovers_outage_and_preserves_separate_retrieval(monkeypatch):
@@ -20,6 +55,15 @@ def test_wait_stops_on_authentication_or_bounded_outage(monkeypatch):
     monkeypatch.setattr(client, "status", lambda *a, **kw: {"state": "service_unavailable"})
     monkeypatch.setattr("textgenhub.webui.chatgpt.conversation.time.sleep", lambda _: None)
     assert client.wait("request", max_outage_polls=2)["state"] == "service_unavailable"
+
+
+def test_wait_allows_terminal_marker_to_hydrate_after_reconnect(monkeypatch):
+    states = iter([{"state": "submission_outcome_uncertain", "reason": "completion_unverified"},
+                   {"state": "completed"}])
+    client = Conversation("handle")
+    monkeypatch.setattr(client, "status", lambda *a, **kw: next(states))
+    monkeypatch.setattr(transport.time, "sleep", lambda _: None)
+    assert client.wait("request", timeout=60, poll_interval=1)["state"] == "completed"
 
 
 def test_retrieve_reports_machine_readable_not_ready(monkeypatch):

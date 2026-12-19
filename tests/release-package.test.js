@@ -21,6 +21,7 @@ describe('release package', function () {
             encoding: 'utf8', shell: process.platform === 'win32'
         }));
         const files = new Set(pack.files.map(file => file.path));
+        assert(![...files].some(name => name.includes('/node_modules/')), 'nested dependencies must not be packed');
         for (const name of ['index.js', 'src/textgenhub/package.json', 'src/textgenhub/core/browser-manager.cjs',
             'src/textgenhub/webui/chatgpt/conversation_cli.js', 'src/textgenhub/webui/chatgpt/endurance-browser.js',
             'src/textgenhub/webui/chatgpt/lib/conversation-dom.js', 'src/textgenhub/webui/chatgpt/lib/conversation-health.js', 'src/textgenhub/webui/chatgpt/chatgpt_cli.js', 'src/textgenhub/webui/chatgpt/lib/index.js', 'src/textgenhub/webui/chatgpt/lib/conversation-scope.js',
