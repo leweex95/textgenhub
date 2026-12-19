@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: leweex95/psyche
-          ref: '6aa14d785c12b212e77357af0ca6378233e2e295'
+          ref: '423fa14d5ce3e01bb2df57c971773908b0f4db07'
           path: m9-psyche-${{ github.run_id }}
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -145,7 +145,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted') { throw 'Self-hosted runner required' }
           if ((git -C "m9-textgenhub-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '992224e780dfb2da87c2cf946df7a3f857869132') { throw 'Unexpected TextGenHub source' }
-          if ((git -C "m9-psyche-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '6aa14d785c12b212e77357af0ca6378233e2e295') { throw 'Unexpected Psyche source' }
+          if ((git -C "m9-psyche-$env:GITHUB_RUN_ID" rev-parse HEAD) -cne '423fa14d5ce3e01bb2df57c971773908b0f4db07') { throw 'Unexpected Psyche source' }
           $dir=Join-Path $env:LOCALAPPDATA 'textgenhub'
           $sessionPresent=Test-Path -LiteralPath (Join-Path $dir 'sessions.json') -PathType Leaf
           $locks=@()
