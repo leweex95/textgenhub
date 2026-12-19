@@ -1,6 +1,5 @@
 import asyncio
 import json
-import time
 from unittest.mock import patch
 
 from textgenhub import endurance as e
