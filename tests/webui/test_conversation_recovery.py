@@ -57,6 +57,15 @@ def test_wait_stops_on_authentication_or_bounded_outage(monkeypatch):
     assert client.wait("request", max_outage_polls=2)["state"] == "service_unavailable"
 
 
+def test_wait_allows_terminal_marker_to_hydrate_after_reconnect(monkeypatch):
+    states = iter([{"state": "submission_outcome_uncertain", "reason": "completion_unverified"},
+                   {"state": "completed"}])
+    client = Conversation("handle")
+    monkeypatch.setattr(client, "status", lambda *a, **kw: next(states))
+    monkeypatch.setattr(transport.time, "sleep", lambda _: None)
+    assert client.wait("request", timeout=60, poll_interval=1)["state"] == "completed"
+
+
 def test_retrieve_reports_machine_readable_not_ready(monkeypatch):
     monkeypatch.setattr("textgenhub.webui.chatgpt.conversation._run",
                         lambda *a, **kw: {"state": "generating"})

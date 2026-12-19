@@ -1,8 +1,29 @@
 import asyncio
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 from textgenhub import endurance as e
+
+
+def test_tested_commit_uses_repository_relative_pathspec(monkeypatch):
+    root = Path(e.__file__).resolve().parents[2]
+
+    def git(args, **kwargs):
+        command = args[3:]
+        if command == ["rev-parse", "--show-toplevel"]:
+            return str(root)
+        if command[0] == "ls-files":
+            assert command[-1] == ":(top)src/textgenhub/endurance.py"
+            return command[-1]
+        if command[0] == "status":
+            return ""
+        if command == ["rev-parse", "HEAD"]:
+            return "a" * 40
+        raise AssertionError(command)
+
+    monkeypatch.setattr(e.subprocess, "check_output", git)
+    assert e.tested_commit() == "a" * 40
 
 
 def test_verdict_requires_overnight_and_both_faults():

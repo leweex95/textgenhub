@@ -24,7 +24,7 @@ def tested_commit():
                                            stderr=subprocess.DEVNULL, text=True).strip()
         root = Path(git("rev-parse", "--show-toplevel")).resolve()
         relative = source.relative_to(root).as_posix()
-        git("ls-files", "--error-unmatch", "--", relative)
+        git("ls-files", "--error-unmatch", "--", ":(top)" + relative)
         if git("status", "--porcelain", "--untracked-files=no"):
             return None
         return git("rev-parse", "HEAD")
@@ -356,12 +356,15 @@ def main():
         else:
             if path.exists() or len(set(args.url)) < 2:
                 parser.error("new runs require a new checkpoint and at least two distinct URLs")
+            commit = tested_commit()
+            if not commit:
+                parser.error("qualification requires a clean tracked source commit")
             clients = [Conversation.attach(url, session=args.session) for url in args.url]
             entries = {entry["handle"]: entry["conversationId"] for entry in Conversation.list()["conversations"]}
             identities = [entries.get(client.handle) for client in clients]
             if None in identities or len(set(identities)) != len(clients):
                 parser.error("conversation URLs must address distinct existing conversations")
-            data = dict(schema=1, testedCommit=tested_commit(), started=time.time(), duration=args.duration, interval=args.interval,
+            data = dict(schema=1, testedCommit=commit, started=time.time(), duration=args.duration, interval=args.interval,
                         session=args.session, metrics=metrics(), coverageGaps=[], faultTypes=[],
                         conversations=[dict(handle=c.handle, id=identity, requests=[])
                                        for c, identity in zip(clients, identities)])

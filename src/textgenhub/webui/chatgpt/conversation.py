@@ -98,6 +98,7 @@ class Conversation:
             raise ValueError("Timeout, poll interval and outage limit must be positive")
         deadline = time.monotonic() + timeout
         outages = 0
+        unverified_since = None
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -110,8 +111,15 @@ class Conversation:
                     raise
                 status = {"state": exc.state, "reason": "browser_operation_timeout"}
             state = status["state"]
-            if status.get("reason") in ("conversation_identity_unknown", "history_changed", "legacy_request_unverifiable", "duplicate_user_turn", "identity_mismatch", "completion_unverified"):
+            if status.get("reason") in ("conversation_identity_unknown", "history_changed", "legacy_request_unverifiable", "duplicate_user_turn", "identity_mismatch"):
                 return status
+            if status.get("reason") == "completion_unverified":
+                # A reconnected UI may hydrate the terminal marker after its text.
+                unverified_since = unverified_since if unverified_since is not None else time.monotonic()
+                if time.monotonic() - unverified_since >= 60:
+                    return status
+            else:
+                unverified_since = None
             if state == "service_unavailable" or (
                     state == "conversation_unavailable" and status.get("permanent") is False):
                 outages += 1
