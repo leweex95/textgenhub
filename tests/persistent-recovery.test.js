@@ -37,6 +37,17 @@ describe('Persistent request recovery', function () {
     assert.equal(life.baselineMatches(request, [user('question'), { ...assistant('**plain**'), identity: 'turn-1' }]), true);
     assert.equal(life.baselineMatches(request, [user('question'), { ...assistant('plain'), identity: 'turn-2' }]), false);
   });
+  it('reconciles a virtualized history only with a unique matching user and assistant suffix', () => {
+    const old = [user('first'), { ...assistant('a'), identity: 'a' }, user('second'),
+      { ...assistant('b'), identity: 'b' }];
+    const request = life.prepareRequest({ requests: {} }, 'r', 'new', life.turnBaseline(snap(old)));
+    const visible = [...old.slice(2), user('new'), assistant('answer')];
+    assert.equal(life.baselineEnd(request, visible), 2);
+    assert.equal(life.inspectTurns(request, snap(visible), 100, 0).state, 'completed');
+    assert.equal(life.baselineEnd(request, [user('wrong'), ...visible.slice(1)]), -1);
+    assert.equal(life.inspectTurns(request, snap([visible[0], visible[1], ...visible])).state,
+      'submission_outcome_uncertain');
+  });
   it('monitors arbitrarily long generation, flags stalls, and waits for stable completion', () => {
     const { request, turns } = fixture();
     let observation = life.inspectTurns(request, snap([...turns, assistant('partial')], true), 1000, 10000, 30000);

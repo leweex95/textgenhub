@@ -8,7 +8,7 @@ import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
-import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated } from './lib/request-lifecycle.js';
+import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated, baselineEnd } from './lib/request-lifecycle.js';
 import { accountIdentity, restrictionFor, recordRestriction } from './lib/account-restrictions.js';
 import { managedPage, closeOtherPages } from './lib/managed-page.js';
 
@@ -349,7 +349,7 @@ async function main() {
             if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
             else if (page.url() !== 'https://chatgpt.com/') throw new Error('Fresh conversation changed');
             const current = await snapshot(page, item);
-            if (current.generating || current.problem || JSON.stringify(turnBaseline(current)) !== JSON.stringify(req.baseline))
+            if (current.generating || current.problem || baselineEnd(req, current.turns) !== current.turns.length)
               throw fail('submission_outcome_uncertain', 'history_changed_before_submit');
             phase = 'submit';
           });

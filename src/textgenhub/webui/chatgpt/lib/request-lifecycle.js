@@ -42,10 +42,10 @@ export function inspectTurns(request, snapshot, now = Date.now(), stableMs = 100
     return { state: 'service_unavailable', reason: 'malformed_dom' };
   if (snapshot.problem && snapshot.problem !== 'failed') return { state: snapshot.problem };
   const turns = snapshot.turns;
-  const base = request.baseline;
-  if (!baselineMatches(request, turns))
+  const end = baselineEnd(request, turns);
+  if (end < 0)
     return { state: 'submission_outcome_uncertain', reason: 'history_changed' };
-  const added = turns.slice(base.length);
+  const added = turns.slice(end);
   const matchesPrompt = t => t.role === 'user' &&
     [request.promptHash, request.renderedPromptHash].includes(digest(t.text));
   const matchingTurns = added.filter(matchesPrompt).length;
@@ -88,24 +88,42 @@ const turnFingerprint = t => digest(t.role + ':' +
   (t.role === 'assistant' && t.identity ? 'id:' + t.identity : t.text));
 export const turnBaseline = snapshot => snapshot.turns.map(turnFingerprint);
 
-export function baselineMatches(request, turns) {
-  return Array.isArray(request.baseline) && Array.isArray(turns) && turns.length >= request.baseline.length &&
-    request.baseline.every((hash, i) => turnFingerprint(turns[i]) === hash || digest(turns[i].role + ':' + turns[i].text) === hash ||
-      (turns[i].legacyText && digest(turns[i].role + ':' + turns[i].legacyText) === hash));
+function fingerprintMatches(hash, turn) {
+  return !!turn && (turnFingerprint(turn) === hash || digest(turn.role + ':' + turn.text) === hash ||
+    (turn.legacyText && digest(turn.role + ':' + turn.legacyText) === hash));
 }
 
+// ChatGPT may virtualize older turns. Anchor the visible suffix to the saved
+// history using at least the preceding user and assistant identities.
+export function baselineEnd(request, turns) {
+  const base = request.baseline;
+  if (!Array.isArray(base) || !Array.isArray(turns)) return -1;
+  if (!base.length) return 0;
+  if (turns.length >= base.length && base.every((hash, i) => fingerprintMatches(hash, turns[i]))) return base.length;
+  const candidates = [];
+  for (let end = 2; end <= turns.length; end++) {
+    if (turns[end - 2].role !== 'user' || turns[end - 1].role !== 'assistant') continue;
+    let b = base.length - 1, t = end - 1, matched = 0;
+    while (b >= 0 && t >= 0 && fingerprintMatches(base[b], turns[t])) { b--; t--; matched++; }
+    if (matched >= 2 && (b < 0 || t < 0)) candidates.push(end);
+  }
+  return candidates.length === 1 ? candidates[0] : -1;
+}
+export const baselineMatches = (request, turns) => baselineEnd(request, turns) >= 0;
+
 export function requestHydrated(request, turns) {
-  return baselineMatches(request, turns) && turns.slice(request.baseline.length)
+  const end = baselineEnd(request, turns);
+  return end >= 0 && turns.slice(end)
     .some(t => t.role === 'user' && [request.promptHash, request.renderedPromptHash].includes(digest(t.text))) &&
-    turns.slice(request.baseline.length + 1).some(t => t.role === 'assistant');
+    turns.slice(end + 1).some(t => t.role === 'assistant');
 }
 
 export function submissionObserved(request, snapshot) {
   if (!snapshot || !Array.isArray(snapshot.turns) || snapshot.problem) return false;
   const { turns } = snapshot;
-  if (!Array.isArray(request.baseline) || turns.length <= request.baseline.length) return false;
-  if (!baselineMatches(request, turns)) return false;
-  const added = turns.slice(request.baseline.length);
+  const end = baselineEnd(request, turns);
+  if (end < 0 || turns.length <= end) return false;
+  const added = turns.slice(end);
   return added[0]?.role === 'user' && [request.promptHash, request.renderedPromptHash].includes(digest(added[0].text)) &&
     added.filter(t => t.role === 'user').length === 1 && added.some(t => t.role === 'assistant');
 }
