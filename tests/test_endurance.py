@@ -120,6 +120,36 @@ def test_scope_and_duplicate_evidence_are_observed(tmp_path):
     assert e.verdict(data, data["started"] + 0.1) == "fail"
 
 
+def test_scope_retries_transient_browser_startup(tmp_path):
+    import time
+
+    calls = []
+
+    class Fake:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def verify(self, **kwargs):
+            calls.append(self.handle)
+            if len(calls) <= 2:
+                raise e.ConversationError("service_unavailable", "starting")
+            return dict(verified=True, conversationId=self.handle, visibleConversationIds=["a", "b"])
+
+    async def no_delay(_):
+        pass
+
+    async def no_submit(*args):
+        raise RuntimeError("stop after scope verification")
+
+    data = dict(started=time.time(), duration=1, interval=900, session=0, metrics=e.metrics(), coverageGaps=[],
+                conversations=[dict(handle=h, id=h, requests=[]) for h in ("a", "b")])
+    with patch.object(e, "Conversation", Fake), patch.object(e, "submit", no_submit), patch.object(e.asyncio, "sleep", no_delay):
+        asyncio.run(e.run(tmp_path / "checkpoint.json", data))
+    assert data["scopeRecoveryAttempts"] == 1
+    assert data["scopeChecks"] == 1
+    assert not data["coverageGaps"]
+
+
 def test_resume_reconciles_without_resubmitting(tmp_path):
     class Fake:
         def __init__(self, handle):

@@ -149,8 +149,19 @@ async def run(path, data, browser_interrupt=False):
         # Inspect actual open tabs and re-open each addressed conversation.
         # This cannot detect a chat created and closed between observations.
         try:
-            results = await asyncio.gather(*(asyncio.to_thread(Conversation(c["handle"]).verify, include_visible=True)
-                                             for c in data["conversations"]))
+            for attempt in range(5):
+                results = await asyncio.gather(*(asyncio.to_thread(Conversation(c["handle"]).verify, include_visible=True)
+                                                 for c in data["conversations"]), return_exceptions=True)
+                errors = [r for r in results if isinstance(r, BaseException)]
+                if not errors:
+                    break
+                if any(not isinstance(e, ConversationError) or e.state != "service_unavailable" for e in errors):
+                    raise RuntimeError("scope_unavailable")
+                if attempt == 4:
+                    raise RuntimeError("scope_unavailable")
+                data["scopeRecoveryAttempts"] = data.get("scopeRecoveryAttempts", 0) + 1
+                persist()
+                await asyncio.sleep(min(2 ** (attempt + 1), 16))
             if any(not r.get("verified") or r.get("conversationId") != c["id"]
                    for c, r in zip(data["conversations"], results)):
                 m["identityViolations"] += 1
