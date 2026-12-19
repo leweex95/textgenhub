@@ -186,7 +186,13 @@ async def run(path, data, browser_interrupt=False):
     async def recover(c, r):
         client = Conversation(c["handle"])
         try:
-            status = await asyncio.to_thread(client.wait, r["id"], timeout=3600, poll_interval=15)
+            for attempt in range(3):
+                status = await asyncio.to_thread(client.wait, r["id"], timeout=3600, poll_interval=15)
+                if status.get("state") != "submission_outcome_uncertain" or status.get("reason") not in (
+                        "completion_unverified", "history_changed", "turn_not_verified") or attempt == 2:
+                    break
+                # Reconnect and inspect again after UI hydration. This is read-only.
+                await asyncio.sleep(5 * (2 ** attempt))
             if status.get("reason") == "duplicate_user_turn":
                 m["duplicateSubmissions"] = (m["duplicateSubmissions"] or 0) + 1
                 r["error"] = "duplicate_user_turn"
@@ -200,6 +206,7 @@ async def run(path, data, browser_interrupt=False):
             if status["state"] != "completed":
                 state = status["state"]
                 r["error"] = state
+                r["reason"] = status.get("reason")
                 if state in ("usage_limit_reached", "authentication_required"):
                     m["restrictions"] += 1
                 elif state == "service_unavailable":

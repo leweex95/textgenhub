@@ -191,11 +191,16 @@ def test_lost_acknowledgement_is_reconciled_without_replay(tmp_path):
 
 
 def test_resume_reconciles_without_resubmitting(tmp_path):
+    checks = []
+
     class Fake:
         def __init__(self, handle):
             self.handle = handle
 
         def wait(self, rid, **kwargs):
+            checks.append(rid)
+            if len(checks) == 1:
+                return dict(state="submission_outcome_uncertain", reason="completion_unverified")
             return dict(state="completed", conversationId=self.handle)
 
         def retrieve(self, rid):
@@ -209,8 +214,13 @@ def test_resume_reconciles_without_resubmitting(tmp_path):
                 coverageGaps=[], conversations=[
                     dict(handle="a", id="a", requests=[
                         dict(id="r", expected="TGH-r", phase="intent")])])
-    with patch.object(e, "Conversation", Fake), patch.object(e, "submit", side_effect=AssertionError("replay")):
+    async def no_delay(_):
+        pass
+
+    with patch.object(e, "Conversation", Fake), patch.object(e, "submit", side_effect=AssertionError("replay")), \
+            patch.object(e.asyncio, "sleep", no_delay):
         asyncio.run(e.run(tmp_path / "checkpoint.json", data))
+    assert checks == ["r", "r"]
     assert data["metrics"]["submitted"] == 1
     assert data["metrics"]["retrievalSucceeded"] == 1
     assert json.loads((tmp_path / "checkpoint.json").read_text())["conversations"][0]["requests"][0]["phase"] == "verified"
