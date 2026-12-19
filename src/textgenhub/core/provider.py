@@ -4,6 +4,7 @@ Simple base provider for all text generation services.
 from pathlib import Path
 import json
 import subprocess
+import warnings
 from .. import _ensure_node_deps
 from ..utils.scrape_response import extract_response_json
 
@@ -11,7 +12,7 @@ from ..utils.scrape_response import extract_response_json
 class BrowserRequestError(RuntimeError):
     """Content-free ChatGPT subprocess failure; no prompt, reply or path."""
 
-    STAGES = frozenset({"session", "fresh_chat", "generation", "deletion", "completion", "unknown"})
+    STAGES = frozenset({"session", "fresh_chat", "selection", "generation", "deletion", "completion", "unknown"})
 
     def __init__(self, message, *, stage="unknown", failure_class="unknown"):
         self.stage = stage if isinstance(stage, str) and stage in self.STAGES else "unknown"
@@ -24,7 +25,7 @@ class BrowserRequestError(RuntimeError):
 def _chatgpt_failure(stdout, returncode):
     # Only use the small, allowlisted phase emitted by the CLI itself. Never
     # preserve raw exception text, stdout, URLs or browser response payloads.
-    stage, category = "unknown", "unknown"
+    stage, category, reason = "unknown", "unknown", None
     if returncode == 3:
         stage, category = "session", "request_rejected"
     elif returncode == 2:
@@ -39,10 +40,14 @@ def _chatgpt_failure(stdout, returncode):
         if isinstance(event, dict) and event.get("event") == "error":
             stage = event.get("stage", "unknown")
             category = event.get("failure_class", "unknown")
+            reason = event.get("selection_reason")
             break
-    return BrowserRequestError(
-        "Chat deletion or generation failed", stage=stage, failure_class=category
-    )
+    reasons = {"picker_missing", "model_menu_missing", "model_unavailable", "model_unverified",
+               "effort_control_missing", "effort_unverified", "effort_unavailable", "unavailable", "ui_changed"}
+    detail = f" ({reason})" if isinstance(reason, str) and reason in reasons else ""
+    message = (f"ChatGPT model selection failed{detail}; check the picker and account access"
+               if stage == "selection" else "Chat deletion or generation failed")
+    return BrowserRequestError(message, stage=stage, failure_class=category)
 
 
 SINGLE_ATTEMPT_TRANSPORT_GRACE_SECONDS = 120
@@ -69,6 +74,9 @@ class SimpleProvider:
         max_trials: int = 10,
         delete_chat: bool | None = None,
         delete_conversation: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+        selection_failure: str = "error",
     ) -> str:
         """
         Send a prompt to the provider and get a response.
@@ -87,6 +95,14 @@ class SimpleProvider:
         Returns:
             str: The response from the provider
         """
+        for name, value in (("model", model), ("effort", effort)):
+            if value is not None and (not isinstance(value, str) or not value.strip() or
+                                      len(value) > 100 or any(c in value for c in "\r\n\0")):
+                raise ValueError(f"{name} must be a nonempty label of at most 100 characters")
+        if selection_failure not in ("error", "warn"):
+            raise ValueError("selection_failure must be 'error' or 'warn'")
+        if self.provider_name != "chatgpt" and (model is not None or effort is not None):
+            raise ValueError("Model selection is only supported for ChatGPT")
         if delete_chat is None:
             delete_chat = self.provider_name == "chatgpt" and bool(prompt)
         if (delete_chat or delete_conversation is not None) and self.provider_name != "chatgpt":
@@ -113,6 +129,12 @@ class SimpleProvider:
                 cmd.append("--delete-chat" if delete_chat else "--keep-chat")
             if delete_conversation is not None:
                 cmd.extend(["--delete-conversation", delete_conversation])
+            if model is not None:
+                cmd.extend(["--model", model])
+            if effort is not None:
+                cmd.extend(["--effort", effort])
+            if model is not None or effort is not None:
+                cmd.extend(["--selection-failure", selection_failure])
         else:
             # Non-ChatGPT WebUI providers accept headless/remove-cache flags
             if prompt is None:
@@ -175,6 +197,10 @@ class SimpleProvider:
                 print(stdout_text)
             if proc.returncode != 0:
                 raise _chatgpt_failure(stdout_text, proc.returncode)
+            for line in stdout_text.splitlines():
+                if line.startswith('{"event":"model_selection_warning"'):
+                    warnings.warn("ChatGPT model selection failed; continuing with the current UI selection",
+                                  RuntimeWarning, stacklevel=2)
         else:
             with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=self.cli_script.parent) as proc:
                 if proc.stdout is not None:

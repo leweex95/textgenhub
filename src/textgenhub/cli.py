@@ -188,6 +188,9 @@ def run_webui_provider(
     max_trials: int = 10,
     delete_chat: bool | None = None,
     delete_conversation: str | None = None,
+    model: str | None = None,
+    effort: str | None = None,
+    selection_failure: str = "error",
 ):
     """Run using the headless browser method for any provider"""
     provider_map = {"chatgpt": "chatgpt", "deepseek": "deepseek", "perplexity": "perplexity", "grok": "grok"}
@@ -248,9 +251,18 @@ def run_webui_provider(
             cmd.append("--keep-chat" if delete_chat is False else "--delete-chat")
         if delete_conversation is not None:
             cmd.extend(["--delete-conversation", delete_conversation])
+        if model is not None:
+            cmd.extend(["--model", model])
+        if effort is not None:
+            cmd.extend(["--effort", effort])
+        if model is not None or effort is not None:
+            cmd.extend(["--selection-failure", selection_failure])
 
     _ensure_node_deps()
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=root, encoding="utf-8", errors="replace")
+    for line in result.stderr.splitlines():
+        if line.startswith('{"event":"model_selection_warning"'):
+            print(line, file=sys.stderr)
     if result.returncode != 0:
         raise Exception(f"{provider.capitalize()} method failed:\n{result.stderr}")
 
@@ -347,6 +359,10 @@ def main():
     chatgpt_parser.add_argument("--output-format", choices=["json", "html", "raw"], default="json", help="Output format (default: json)")
     chatgpt_parser.add_argument("--typing-speed", type=float, default=None, help="Typing speed in seconds per character (default: None for instant paste, > 0 for character-by-character typing)")
     chatgpt_parser.add_argument("--session", type=int, help="Explicit session index to use")
+    chatgpt_parser.add_argument("--model", help="Exact ChatGPT model picker label")
+    chatgpt_parser.add_argument("--effort", help="Exact Power level, such as High")
+    chatgpt_parser.add_argument("--selection-failure", choices=["error", "warn"], default="error",
+                                help="Stop before submission or warn and continue if selection fails")
     chatgpt_parser.add_argument("--close", action="store_true", help="Close browser session after completion")
 
     deletion_group = chatgpt_parser.add_mutually_exclusive_group()
@@ -533,6 +549,9 @@ def main():
                 max_trials=args.max_trials,
                 delete_chat=args.delete_chat,
                 delete_conversation=args.delete_conversation,
+                model=args.model,
+                effort=args.effort,
+                selection_failure=args.selection_failure,
             )
             method = "headless"
 

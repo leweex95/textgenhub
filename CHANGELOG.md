@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.0 - 2026-12-19
+
+- Add ChatGPT model and Power selection with strict and warning modes.
+- Verify fresh chat navigation and preserve unsubmitted drafts.
+
 ## 3.2.0 — 2026-12-18
 
 - Add persistent addressed ChatGPT conversations with durable request state and separate submission and retrieval.

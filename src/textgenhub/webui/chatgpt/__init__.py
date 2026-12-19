@@ -5,8 +5,10 @@ from .conversation import Conversation, ConversationError
 class ChatGPT:
     """ChatGPT provider class"""
 
-    def chat(self, prompt: str, *, delete_chat: bool | None = None, session: int | None = None) -> str:
-        return ask(prompt, delete_chat=delete_chat, session=session)
+    def chat(self, prompt: str, *, delete_chat: bool | None = None, session: int | None = None,
+             model: str | None = None, effort: str | None = None, selection_failure: str = "error") -> str:
+        return ask(prompt, delete_chat=delete_chat, session=session, model=model, effort=effort,
+                   selection_failure=selection_failure)
 
     def close(self, session: int | None = None) -> None:
         return close(session)
