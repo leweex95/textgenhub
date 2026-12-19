@@ -271,22 +271,41 @@ async def run(path, data, browser_interrupt=False):
         for c in data["conversations"]:
             rid = str(uuid.uuid4())
             expected = "TGH-" + rid
-            r = dict(id=rid, expected=expected, phase="intent", interrupted=first and c is data["conversations"][0])
+            r = dict(id=rid, expected=expected, phase="intent",
+                     interrupted="client" not in data.get("faultTypes", []) and c is data["conversations"][0])
             c["requests"].append(r)
             batch.append((c, r))
         persist()
 
         async def send(c, r):
+            acknowledged = True
             try:
                 reply = await submit(c["handle"], r["id"],
                                      "Reply with exactly this text, without formatting: " + r["expected"],
                                      r["interrupted"])
+            except (ConversationError, RuntimeError, asyncio.TimeoutError):
+                acknowledged = False
+                # The acknowledgement may have been lost after the provider accepted
+                # the prompt. Inspect the journal and exact conversation, never resend.
+                try:
+                    reply = await asyncio.to_thread(Conversation(c["handle"]).wait, r["id"],
+                                                    timeout=600, poll_interval=10)
+                    if reply.get("state") != "completed":
+                        raise RuntimeError("submission_uncertain")
+                except (ConversationError, RuntimeError, asyncio.TimeoutError):
+                    r["error"] = "submission_uncertain"
+                    persist()
+                    return False
+                r.setdefault("faults", []).append("acknowledgement")
+                m["interruptionsDetected"] += 1
+                data["faultTypes"] = sorted(set(data.get("faultTypes", [])) | {"acknowledgement"})
+            try:
                 if reply.get("conversationId") != c["id"]:
                     m["identityViolations"] += 1
                     return False
                 r["phase"] = "submitted"
                 m["submitted"] += 1
-                if r["interrupted"]:
+                if r["interrupted"] and acknowledged:
                     m["interruptionsDetected"] += 1
                     r.setdefault("faults", []).append("client")
                     data["faultTypes"] = sorted(set(data.get("faultTypes", [])) | {"client"})

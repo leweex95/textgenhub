@@ -135,6 +135,9 @@ def test_scope_retries_transient_browser_startup(tmp_path):
                 raise e.ConversationError("service_unavailable", "starting")
             return dict(verified=True, conversationId=self.handle, visibleConversationIds=["a", "b"])
 
+        def wait(self, *args, **kwargs):
+            raise e.ConversationError("failed", "no request")
+
     async def no_delay(_):
         pass
 
@@ -148,6 +151,43 @@ def test_scope_retries_transient_browser_startup(tmp_path):
     assert data["scopeRecoveryAttempts"] == 1
     assert data["scopeChecks"] == 1
     assert not data["coverageGaps"]
+
+
+def test_lost_acknowledgement_is_reconciled_without_replay(tmp_path):
+    import time
+
+    sent = {}
+
+    class Fake:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def verify(self, **kwargs):
+            return dict(verified=True, conversationId=self.handle, visibleConversationIds=["a", "b"])
+
+        def wait(self, rid, **kwargs):
+            return dict(state="completed", conversationId=self.handle)
+
+        def retrieve(self, rid):
+            return "TGH-" + rid
+
+        @staticmethod
+        def list():
+            return dict(conversations=[dict(handle=h, requests=[dict(requestId=r, observedUserTurnCount=1)])
+                                       for h, r in sent.items()])
+
+    async def lost_ack(handle, rid, *args):
+        assert handle not in sent
+        sent[handle] = rid
+        raise RuntimeError("acknowledgement lost")
+
+    data = dict(started=time.time(), duration=0.1, interval=900, session=0, metrics=e.metrics(), coverageGaps=[],
+                conversations=[dict(handle=h, id=h, requests=[]) for h in ("a", "b")])
+    with patch.object(e, "Conversation", Fake), patch.object(e, "submit", lost_ack):
+        asyncio.run(e.run(tmp_path / "checkpoint.json", data))
+    assert len(sent) == 2
+    assert data["metrics"]["retrievalSucceeded"] == 2
+    assert data["metrics"]["interruptionsRecovered"] == 2
 
 
 def test_resume_reconciles_without_resubmitting(tmp_path):
