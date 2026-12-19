@@ -32,6 +32,7 @@ export function registrySummary(registry, health = false) {
     counts[state] = (counts[state] || 0) + 1;
   }
   return { conversations: conversations.length,
+    restrictedAccounts: Object.keys(registry.accountRestrictions || {}).length,
     connected: conversations.filter(c => c.connected).length, requestStates: counts,
     outstanding: conversations.reduce((n, c) => n + c.requests.filter(r => !['completed', 'failed'].includes(r.state)).length, 0) };
 }

@@ -58,6 +58,17 @@ class Conversation:
         """Return content-free local registry health counts."""
         return _run("health")
 
+    def verify(self, *, include_visible: bool = False) -> dict[str, Any]:
+        """Verify the addressed live conversation without submitting a prompt."""
+        return _run("verify", "--handle", self.handle, *(["--include-visible"] if include_visible else []))
+
+    @staticmethod
+    def clear_restriction(*, session: int = 0, provider_available: bool = False) -> dict[str, Any]:
+        """Clear a recorded restriction after the operator confirms provider availability."""
+        if not provider_available:
+            raise ValueError("Confirm provider availability before clearing a restriction")
+        return _run("restriction-clear", "--session", str(session), "--confirm-provider-available")
+
     def submit(self, prompt: str, request_id: str) -> dict[str, Any]:
         """Submit once and return immediately; response retrieval is separate."""
         if not prompt or not request_id:
@@ -88,10 +99,10 @@ class Conversation:
         while True:
             status = self.status(request_id, stable_seconds=stable_seconds, stall_seconds=stall_seconds)
             state = status["state"]
-            if status.get("reason") in ("conversation_identity_unknown", "history_changed", "legacy_request_unverifiable", "duplicate_user_turn", "identity_mismatch"):
+            if status.get("reason") in ("conversation_identity_unknown", "history_changed", "legacy_request_unverifiable", "duplicate_user_turn", "identity_mismatch", "completion_unverified"):
                 return status
-            if state == "service_unavailable" or (state == "conversation_unavailable" and
-                                                   status.get("permanent") is False):
+            if state == "service_unavailable" or (
+                    state == "conversation_unavailable" and status.get("permanent") is False):
                 outages += 1
                 if outages >= max_outage_polls:
                     return status

@@ -11,8 +11,6 @@ import time
 from pathlib import Path
 from datetime import datetime
 from textgenhub import _ensure_node_deps
-from textgenhub.utils.browser_utils import ensure_chrome_running
-## Removed obsolete chatgpt_extension_cli imports
 
 
 def _get_default_chatgpt_user_data_dir() -> str:
@@ -317,6 +315,9 @@ def main():
     conversation_subparsers = conversation_parser.add_subparsers(dest="conversation_action", required=True)
     for action in ("list", "health"):
         conversation_subparsers.add_parser(action, help=f"Inspect persistent conversation {action}")
+    clear_restriction = conversation_subparsers.add_parser("clear-restriction", help="Clear a restriction after confirming provider availability")
+    clear_restriction.add_argument("--session", type=int, default=0)
+    clear_restriction.add_argument("--confirm-provider-available", action="store_true", required=True)
     create_conversation = conversation_subparsers.add_parser("create", help="Create a persistent conversation handle")
     create_conversation.add_argument("--session", type=int, default=0)
     attach_conversation = conversation_subparsers.add_parser("attach", help="Attach to a ChatGPT conversation URL or UUID")
@@ -457,6 +458,8 @@ def main():
             from textgenhub.webui.chatgpt import Conversation
             if args.conversation_action in ("list", "health"):
                 print(json.dumps(getattr(Conversation, args.conversation_action)()))
+            elif args.conversation_action == "clear-restriction":
+                print(json.dumps(Conversation.clear_restriction(session=args.session, provider_available=args.confirm_provider_available)))
             elif args.conversation_action == "create":
                 client = Conversation.create(session=args.session)
                 print(json.dumps({"handle": client.handle}))
@@ -506,7 +509,6 @@ def main():
                         if not questions:
                             raise ValueError("questions.json is empty")
                         # Use a simple rotation based on current time
-                        import time
 
                         question_index = int(time.time()) % len(questions)
                         actual_prompt = questions[question_index]

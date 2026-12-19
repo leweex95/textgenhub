@@ -5,6 +5,8 @@ param(
     [int]$Session = 0,
     [int]$IntervalSeconds = 900,
     [switch]$Resume,
+    [switch]$AutomaticResume,
+    [switch]$Supervise,
     [switch]$InterruptBrowser,
     [switch]$DedicatedProfileConfirmed,
     [switch]$Monitor
@@ -29,12 +31,15 @@ if ($Monitor) {
 $arguments = @('run', 'python', '-m', 'textgenhub.endurance', '--checkpoint', $Checkpoint)
 if ($Resume) {
     $arguments += '--resume'
+    if ($AutomaticResume) { $arguments += '--automatic-resume' }
 } else {
+    if ($AutomaticResume) { throw '-AutomaticResume requires -Resume.' }
     if ($ConversationUrl.Count -lt 2) { throw 'Supply at least two existing conversation URLs.' }
     foreach ($url in $ConversationUrl) { $arguments += @('--url', $url) }
     $arguments += @('--session', "$Session", '--interval', "$IntervalSeconds", '--duration', '28800')
 }
 if ($InterruptBrowser) { $arguments += '--interrupt-browser' }
+if ($Supervise) { $arguments += '--supervise' }
 if ($DedicatedProfileConfirmed) { $arguments += '--dedicated-profile-confirmed' }
 & poetry @arguments
 exit $LASTEXITCODE

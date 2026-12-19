@@ -6,9 +6,10 @@ import { readConversationDom, hasExactUserTurn } from './lib/conversation-dom.js
 import { globalLogger } from './lib/logger.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
-import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit, scrapeResponse } from './lib/index.js';
+import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
 import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState } from './lib/request-lifecycle.js';
+import { accountIdentity, restrictionFor, recordRestriction } from './lib/account-restrictions.js';
 
 // The persistent interface emits its own content-free diagnostics.
 globalLogger.log = () => {};
@@ -124,8 +125,34 @@ function migrate(req) {
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   const options = Object.fromEntries(args.reduce((acc, arg, i) => { if (arg.startsWith('--')) acc.push([arg.slice(2), args[i + 1]]); return acc; }, []));
-  let operationLock, browserLock, browser;
+  let operationLock, accountLock, browserLock, browser;
   try {
+    if (command === 'restriction-clear') {
+      if (!Object.hasOwn(options, 'confirm-provider-available')) throw new Error('Provider availability confirmation required');
+      const session = getSession(Number(options.session || 0));
+      const key = accountIdentity(session);
+      accountLock = await takeLock(registryPath + '.account.' + key + '.lock');
+      browserLock = await takeLock(sessionsPath + '.' + (session.debugPort || 9222) + '.lock');
+      try {
+        ({ browser } = await connected(session));
+        await verifyProfile(browser, session);
+        const page = await browser.newPage();
+        try {
+          await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+          await ensureLoggedIn(page);
+          const dom = await snapshot(page, {});
+          if (dom.problem) throw fail(dom.problem, 'service_condition');
+        } finally { await page.close().catch(() => {}); }
+        return await transaction(registry => {
+          if (registry.accountRestrictions) delete registry.accountRestrictions[key];
+          writeRegistry(registry);
+          return { cleared: true };
+        });
+      } finally {
+        if (browser) { await browser.disconnect().catch(() => {}); browser = null; }
+        browserLock.releaseIfSafe(); browserLock = null;
+      }
+    }
     if (command === 'list' || command === 'health')
       return await transaction(registry => registrySummary(registry, command === 'health'));
     if (command === 'create' || command === 'attach') {
@@ -153,6 +180,25 @@ async function main() {
       latest.conversations[handle] = item;
       writeRegistry(latest);
     });
+    if (command === 'verify') {
+      if (!item.conversationId) throw fail('conversation_unavailable', 'conversation_identity_unknown');
+      const session = getSession(item.session);
+      accountLock = await takeLock(registryPath + '.account.' + accountIdentity(session) + '.lock');
+      browserLock = await takeLock(sessionsPath + '.' + (session.debugPort || 9222) + '.lock');
+      try {
+        ({ browser } = await connected(session));
+        await verifyProfile(browser, session);
+        const page = await openPage(browser, item, false);
+        await snapshot(page, item);
+        const visibleConversationIds = Object.hasOwn(options, 'include-visible')
+          ? [...new Set((await browser.pages()).map(p => conversationIdFrom(p.url())).filter(Boolean))] : undefined;
+        return { handle, conversationId: item.conversationId, verified: true, visibleConversationIds };
+      } finally {
+        if (browser) { await browser.disconnect().catch(() => {}); browser = null; }
+        browserLock.releaseIfSafe(); browserLock = null;
+        accountLock.releaseIfSafe(); accountLock = null;
+      }
+    }
     if (command === 'disconnect') { item.connected = false; await save(); return { handle, disconnected: true }; }
     if (!['submit', 'status', 'retrieve'].includes(command)) throw new Error('Unknown conversation command');
     const id = options['request-id'];
@@ -174,13 +220,16 @@ async function main() {
         transition(req, 'failed');
         await save();
       }
-      if (req.state === 'completed' && typeof req.response === 'string')
+      if (req.state === 'completed' && typeof req.response === 'string' && req.completionEvidence === 'terminal_turn')
         return command === 'retrieve' ? { ...result(handle, id, item, 'completed'), response: req.response } : result(handle, id, item, 'completed');
+      if (req.state === 'completed' && !req.promptHash)
+        return result(handle, id, item, 'submission_outcome_uncertain', { reason: 'legacy_request_unverifiable' });
       if (req.state === 'failed') return result(handle, id, item, 'failed');
       if (!item.conversationId || (req.conversationId && req.conversationId !== item.conversationId))
         return result(handle, id, item, 'submission_outcome_uncertain', { reason: 'conversation_identity_unknown' });
     }
     const session = getSession(item.session);
+    const accountKey = accountIdentity(session);
     const lockPath = sessionsPath + '.' + (session.debugPort || 9222) + '.lock';
     // Recover only the exact lock owned by this persisted persistent submission.
     if (req?.lockOwner && fs.existsSync(lockPath)) {
@@ -194,6 +243,9 @@ async function main() {
     const attempts = command === 'submit' ? 1 : 3;
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
+        accountLock = await takeLock(registryPath + '.account.' + accountKey + '.lock');
+        const restriction = await transaction(r => restrictionFor(r, accountKey));
+        if (command === 'submit' && restriction) throw fail(restriction.state, 'account_restriction');
         browserLock = await takeLock(lockPath, 120000, async () => {
           // A different conversation may own an interrupted submission on this port.
           // Only the exact persisted owner can authorize archiving its dead lock.
@@ -241,21 +293,24 @@ async function main() {
           browserLock.mark('finished');
           return result(handle, id, item, 'submitted');
         }
-        // T1 records have no prompt hash. Only already-complete T1 records
-        // may use the legacy scraper, and only on their exact conversation.
+        // Legacy records without a prompt hash cannot establish turn ownership.
         if (!req.promptHash) {
-          if (req.state !== 'completed') return result(handle, id, item, 'submission_outcome_uncertain', { reason: 'legacy_request_unverifiable' });
-          const response = await scrapeResponse(page, req.initialCount, false);
-          if (!response) throw fail('service_unavailable', 'legacy_response_missing');
-          req.response = response; await save();
-          return command === 'retrieve' ? { ...result(handle, id, item, 'completed'), response } : result(handle, id, item, 'completed');
+          return result(handle, id, item, 'submission_outcome_uncertain', { reason: 'legacy_request_unverifiable' });
         }
         if (conversationIdFrom(page.url()) !== item.conversationId)
           throw fail('conversation_unavailable', 'identity_mismatch');
         const observation = inspectTurns(req, await snapshot(page, item), Date.now(), duration(options['stable-ms'], 10000),
           duration(options['stall-ms'], 120000));
+        if (['authentication_required', 'usage_limit_reached'].includes(observation.state)) {
+          await transaction(r => { recordRestriction(r, accountKey, observation.state); writeRegistry(r); });
+        }
         if (observation.state === 'service_unavailable') throw fail('service_unavailable', 'malformed_or_unavailable_service');
         if (observation.state === 'conversation_unavailable') throw fail('conversation_unavailable', 'conversation_temporarily_inaccessible');
+        if (req.state === 'completed' && observation.state !== 'completed') {
+          observeState(req, observation);
+          await save();
+          return result(handle, id, item, 'submission_outcome_uncertain', { reason: 'completion_unverified' });
+        }
         applyObservation(req, observation);
         if (observation.state === 'completed') diagnostic('completed', { handle: item.handle, requestId: id });
         if (observation.state === 'completed') {
@@ -265,10 +320,15 @@ async function main() {
         }
         delete item.breaker;
         await save();
+        if (restriction && ['generating', 'submission_outcome_uncertain'].includes(observation.state))
+          return result(handle, id, item, restriction.state, { reason: 'account_restriction', observationState: observation.state });
         if (command === 'retrieve') return result(handle, id, item, observation.state, { ...observation, ready: false });
         return result(handle, id, item, observation.state, observation);
       } catch (error) {
         const state = error.state || classifyProblem(error);
+        if (['authentication_required', 'usage_limit_reached'].includes(state)) {
+          await transaction(r => { recordRestriction(r, accountKey, state); writeRegistry(r); });
+        }
         diagnostic('operation_error', { state, handle: item.handle });
         if (error.state && ['profile_mismatch', 'profile_not_configured'].includes(error.message)) {
           if (command === 'submit') throw fail(state, error.message);
@@ -293,10 +353,11 @@ async function main() {
       } finally {
         if (browser) { try { await browser.disconnect(); } catch {} browser = null; }
         if (browserLock) { browserLock.releaseIfSafe(); browserLock = null; }
+        if (accountLock) { accountLock.releaseIfSafe(); accountLock = null; }
       }
       await sleep(Math.min(2000, retryDelay(item.breaker, Date.now())));
     }
-  } finally { if (operationLock) operationLock.releaseIfSafe(); }
+  } finally { if (accountLock) accountLock.releaseIfSafe(); if (operationLock) operationLock.releaseIfSafe(); }
 }
 main().then(value => console.log(JSON.stringify(value))).catch(error => {
   console.error(JSON.stringify({ error: error.message, state: error.state || 'failed' }));

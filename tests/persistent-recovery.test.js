@@ -8,7 +8,7 @@ describe('Persistent request recovery', function () {
   let life, lock;
   const cli = path.resolve('src/textgenhub/webui/chatgpt/conversation_cli.js');
   const user = text => ({ role: 'user', text });
-  const assistant = text => ({ role: 'assistant', text });
+  const assistant = text => ({ role: 'assistant', text, finished: true });
   const snap = (turns, generating = false, problem = null) => ({ turns, generating, problem });
   before(async () => {
     life = await import('../src/textgenhub/webui/chatgpt/lib/request-lifecycle.js');
@@ -45,6 +45,17 @@ describe('Persistent request recovery', function () {
     const observation = life.inspectTurns(request, snap([...turns, assistant('answer')]), 100, 0);
     life.applyObservation(request, observation, 100);
     assert.equal(request.state, 'completed');
+  });
+  it('never completes stable partial, interrupted or empty final turns', () => {
+    const { request, turns } = fixture();
+    const partial = { role: 'assistant', text: 'partial', finished: false };
+    life.inspectTurns(request, snap([...turns, partial]), 100, 10);
+    assert.equal(life.inspectTurns(request, snap([...turns, partial]), 1000, 10).reason, 'completion_unverified');
+    const final = assistant('finished');
+    assert.equal(life.inspectTurns(request, snap([...turns, final], true), 2000, 0).state, 'generating');
+    assert.equal(life.inspectTurns(request, snap([...turns, final, { role: 'assistant', text: '', finished: false }]), 3000, 0).state,
+      'submission_outcome_uncertain');
+    assert.notEqual(request.state, 'completed');
   });
   it('classifies outages, authentication, limits, context, unavailable chats and malformed DOM', () => {
     const { request, turns } = fixture();

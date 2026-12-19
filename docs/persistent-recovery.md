@@ -72,12 +72,18 @@ without turn hashes may also remain uncertain.
 
 DOM evidence is conservative. Changed, truncated or virtualized histories,
 ambiguous user turns, absent message roles, and UI changes can prevent
-reconciliation. Completion requires an associated assistant turn, no stop
-control, and stable text for the configured interval. This is a UI heuristic,
-and a long tool pause can resemble completion. Limit and context detection
+reconciliation. Completion requires an associated assistant turn with an
+explicit finished-successfully status and end-turn marker, no stop control,
+and stable text for the configured interval. Without the markers the state is
+`submission_outcome_uncertain` with `completion_unverified`. Limit and context detection
 depends on explicit English UI alerts. Review uncertain results in the
 original conversation. Never submit the same work under a new ID merely
 because a timeout occurred.
+
+Completed records from older versions lack terminal evidence. They are
+revalidated against the original conversation before delivery. Records without
+a prompt hash remain uncertain because their response ownership cannot be
+established.
 
 ## Windows acceptance
 

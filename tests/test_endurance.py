@@ -6,12 +6,17 @@ from textgenhub import endurance as e
 
 
 def test_verdict_requires_overnight_and_both_faults():
-    data = dict(started=0, duration=28800, interval=900, testedCommit="a" * 40, lastRound=27900, metrics=e.metrics(),
+    data = dict(started=0, duration=28800, interval=900, testedCommit="a" * 40, lastRound=27900,
+                scopeChecks=2, duplicateChecks=4, metrics=e.metrics(),
                 coverageGaps=[], faultTypes=["client", "browser"],
                 conversations=[{"requests": [{"phase": "verified"}] * 2} for _ in range(2)])
     data["metrics"].update(submitted=4, completed=4, retrievalSucceeded=4,
-                           interruptionsDetected=2, interruptionsRecovered=2)
+                           interruptionsDetected=2, interruptionsRecovered=2, duplicateSubmissions=0,
+                           unintendedCreations=0, unintendedDeletions=0)
     assert e.verdict(data, 28800) == "pass"
+    data["metrics"]["duplicateSubmissions"] = None
+    assert e.verdict(data, 28800) == "incomplete"
+    data["metrics"]["duplicateSubmissions"] = 0
     data["lastRound"] = 0
     assert e.verdict(data, 28800) == "incomplete"
     data["lastRound"] = 27900
@@ -23,6 +28,75 @@ def test_verdict_requires_overnight_and_both_faults():
     data["duration"] = 28800
     data["metrics"]["duplicateSubmissions"] = 1
     assert e.verdict(data, 28800) == "fail"
+
+
+def test_automatic_recovery_is_not_a_manual_intervention():
+    data = {"metrics": e.metrics()}
+    e.resume_evidence(data, automatic=True)
+    e.resume_evidence(data, automatic=True)
+    assert data["metrics"]["interruptionsDetected"] == 1
+    assert data["metrics"]["manualInterventions"] == 0
+    e.complete_process_recovery(data)
+    assert data["metrics"]["interruptionsRecovered"] == 1
+    e.resume_evidence(data, automatic=False)
+    assert data["metrics"]["manualInterventions"] == 1
+
+
+def test_supervisor_restarts_only_crashed_workers_from_checkpoint(tmp_path):
+    checkpoint = tmp_path / "checkpoint.json"
+    checkpoint.write_text("{}")
+    with patch.object(e.subprocess, "run") as run:
+        run.side_effect = [type("Result", (), {"returncode": 77})(), type("Result", (), {"returncode": 0})()]
+        assert e.supervise(["--checkpoint", str(checkpoint), "--supervise"], checkpoint) == 0
+        retry = run.call_args_list[1].args[0]
+        assert "--resume" in retry and "--automatic-resume" in retry and "--supervise" not in retry
+    with patch.object(e.subprocess, "run") as run:
+        run.return_value.returncode = 2
+        assert e.supervise(["--checkpoint", str(checkpoint), "--supervise"], checkpoint) == 2
+        assert run.call_count == 1
+
+
+def test_scope_and_duplicate_evidence_are_observed(tmp_path):
+    class Fake:
+        def __init__(self, handle):
+            self.handle = handle
+            self.checks = 0
+
+        def verify(self, **kwargs):
+            self.checks += 1
+            return dict(verified=True, conversationId=self.handle,
+                        visibleConversationIds=["a", "b"] + (["unexpected"] if self.checks > 1 else []))
+
+        def wait(self, rid, **kwargs):
+            return dict(state="completed", conversationId=self.handle)
+
+        def retrieve(self, rid):
+            return "TGH-" + rid
+
+        @staticmethod
+        def list():
+            return {"conversations": [
+                dict(handle=h, requests=[dict(requestId=r["id"], observedUserTurnCount=1, submissionCount=1)])
+                for h, r in requests.items()]}
+
+    clients = {h: Fake(h) for h in ("a", "b")}
+    requests = {}
+
+    async def send(handle, rid, prompt, interrupt):
+        requests[handle] = dict(id=rid)
+        return dict(conversationId=handle)
+
+    import time
+    data = dict(started=time.time(), duration=0.5, interval=900, session=0, metrics=e.metrics(),
+                coverageGaps=[], conversations=[dict(handle=h, id=h, requests=[]) for h in clients])
+    with patch.object(e, "Conversation", side_effect=lambda h: clients[h]) as conversation, patch.object(e, "submit", send):
+        conversation.list.side_effect = Fake.list
+        asyncio.run(e.run(tmp_path / "checkpoint.json", data))
+    assert data["scopeChecks"] == 2
+    assert data["metrics"]["unintendedCreations"] == 1
+    assert data["metrics"]["unintendedDeletions"] == 0
+    assert data["duplicateChecks"] == 2
+    assert e.verdict(data, data["started"] + 0.1) == "fail"
 
 
 def test_resume_reconciles_without_resubmitting(tmp_path):

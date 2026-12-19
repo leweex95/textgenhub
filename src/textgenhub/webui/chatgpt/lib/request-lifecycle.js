@@ -53,14 +53,16 @@ export function inspectTurns(request, snapshot, now = Date.now(), stableMs = 100
       added.slice(1).some(t => t.role === 'user'))
     return { state: 'submission_outcome_uncertain', reason: 'turn_not_verified' };
   if (snapshot.problem === 'failed' && !snapshot.generating) return { state: 'failed', reason: 'generation_failed' };
-  const answers = added.slice(1).filter(t => t.role === 'assistant' && t.text?.trim());
-  const response = answers.at(-1)?.text;
+  const answer = added.at(-1)?.role === 'assistant' ? added.at(-1) : null;
+  const response = answer?.text?.trim() ? answer.text : null;
   const hash = response ? digest(response) : null;
   if (hash !== request.lastHash) { request.lastHash = hash; request.lastChangeAt = now; }
   request.lastChangeAt ??= now;
   const idleMs = now - request.lastChangeAt;
-  if (response && !snapshot.generating && idleMs >= stableMs)
+  if (response && answer.finished === true && !snapshot.generating && idleMs >= stableMs)
     return { state: 'completed', response };
+  if (!snapshot.generating && idleMs >= stableMs)
+    return { state: 'submission_outcome_uncertain', reason: 'completion_unverified', idleMs };
   return { state: 'generating', stalled: idleMs >= stallMs, idleMs };
 }
 export function applyObservation(request, observation, now = Date.now()) {
@@ -68,7 +70,10 @@ export function applyObservation(request, observation, now = Date.now()) {
   if (['generating', 'completed', 'failed'].includes(observation.state)) {
     if (request.state === 'submission_outcome_uncertain') transition(request, 'submitted', now);
     if (request.state !== observation.state) transition(request, observation.state, now);
-    if (observation.state === 'completed') request.response = observation.response;
+    if (observation.state === 'completed') {
+      request.response = observation.response;
+      request.completionEvidence = 'terminal_turn';
+    }
   }
 }
 export const turnBaseline = snapshot => snapshot.turns.map(t => digest(t.role + ':' + t.text));

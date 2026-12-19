@@ -11,9 +11,22 @@ export function readConversationDom() {
   else if (/something went wrong|service unavailable|network error/.test(alerts)) problem = 'service_unavailable';
 
   const legacy = [...document.querySelectorAll('main [data-message-author-role]')];
+  // Only an explicit terminal status is evidence of completion. Text stability
+  // and a missing stop button also occur during tool calls and interruptions.
+  const finished = element => {
+    if (!element) return false;
+    const terminal = element.matches('[data-message-status="finished_successfully"]') ? element :
+      element.querySelector('[data-message-status="finished_successfully"]');
+    return !!terminal && (terminal.getAttribute('data-end-turn') === 'true' ||
+      terminal.getAttribute('data-message-end-turn') === 'true');
+  };
   let turns;
   if (legacy.length) {
-    turns = legacy.map(e => ({ role: e.getAttribute('data-message-author-role'), text: (e.innerText || e.textContent || '').trim() }))
+    turns = legacy.map(e => {
+      const role = e.getAttribute('data-message-author-role');
+      return { role, text: (e.innerText || e.textContent || '').trim(),
+        ...(role === 'assistant' ? { finished: finished(e) } : {}) };
+    })
       .filter(t => ['user', 'assistant'].includes(t.role));
   } else {
     turns = [...document.querySelectorAll('main [data-conversation-role]')].map(heading => {
@@ -21,7 +34,8 @@ export function readConversationDom() {
       const container = heading.closest('[data-transcript-key]');
       const body = container?.querySelector(role === 'user' ? '[data-user-message-bubble]' : '[data-response-body]');
       return { role: body && ['user', 'assistant'].includes(role) ? role : 'unknown',
-        text: (body?.innerText || body?.textContent || '').trim() };
+        text: (body?.innerText || body?.textContent || '').trim(),
+        ...(role === 'assistant' ? { finished: finished(container) } : {}) };
     });
   }
   return { turns, problem, url: typeof location === 'undefined' ? null : location.href,

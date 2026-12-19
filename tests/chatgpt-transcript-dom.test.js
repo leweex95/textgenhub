@@ -13,9 +13,17 @@ describe('ChatGPT transcript DOM variants', function () {
   it('extracts role-bound turns from the current transcript and verifies exact prompts', async () => {
     await page.setContent('<main><div data-turn-transcript><div data-transcript-key><h4 data-conversation-role="user">You</h4><div data-user-message-bubble>Question</div></div><div data-transcript-key data-turn-response><div data-chatgpt-assistant-response><h4 data-conversation-role="assistant">ChatGPT</h4><div data-response-body>Answer</div></div></div></div></main>');
     assert.deepEqual((await page.evaluate(readConversationDom)).turns,
-      [{ role: 'user', text: 'Question' }, { role: 'assistant', text: 'Answer' }]);
+      [{ role: 'user', text: 'Question' }, { role: 'assistant', text: 'Answer', finished: false }]);
     assert.equal(await page.evaluate(hasExactUserTurn, 'Question'), true);
     assert.equal(await page.evaluate(hasExactUserTurn, 'Other'), false);
+  });
+  it('requires explicit terminal status on the assistant turn', async () => {
+    await page.setContent('<main><div data-message-author-role="assistant" data-message-status="finished_successfully">Done</div></main>');
+    assert.equal((await page.evaluate(readConversationDom)).turns[0].finished, false);
+    await page.setContent('<main><div data-message-author-role="assistant" data-message-status="finished_successfully" data-end-turn="true">Done</div></main>');
+    assert.equal((await page.evaluate(readConversationDom)).turns[0].finished, true);
+    await page.setContent('<main><div data-message-author-role="assistant" data-message-status="in_progress">Partial</div></main>');
+    assert.equal((await page.evaluate(readConversationDom)).turns[0].finished, false);
   });
   it('fails closed on missing response containers and supports legacy markup', async () => {
     await page.setContent('<main><div data-transcript-key><h4 data-conversation-role="assistant">ChatGPT</h4></div></main>');

@@ -1,5 +1,12 @@
 # Persistent multi-conversation contract
 
+For the corrected acceptance procedure and current evidence limits, see
+[Set B qualification](set-b-qualification.md) and [Set A matrix](set-a-final.md).
+Account restrictions apply to the configured profile or to all sessions sharing
+the same non-secret `accountKey`. After the provider permits access, use
+`poetry run textgenhub conversation clear-restriction --session 0 --confirm-provider-available`.
+Read-only recovery can still retrieve a completed response while restricted.
+
 The Python interface remains textgenhub.webui.chatgpt.Conversation. Persist the
 handle and a unique request ID before submitting. Attach accepts an existing
 ChatGPT URL or UUID and a configured session index. Multiple handles may refer

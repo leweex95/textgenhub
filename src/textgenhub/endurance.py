@@ -57,9 +57,38 @@ def exclusive(path):
 
 def metrics():
     return dict(submitted=0, completed=0, retrievalSucceeded=0, retrievalFailed=0,
-                identityViolations=0, duplicateSubmissions=0, unintendedCreations=0,
-                unintendedDeletions=0, interruptionsDetected=0, interruptionsRecovered=0,
+                identityViolations=0, duplicateSubmissions=None, unintendedCreations=None,
+                unintendedDeletions=None, interruptionsDetected=0, interruptionsRecovered=0,
                 lostCompletedResponses=0, manualInterventions=0, restrictions=0, outages=0)
+
+
+def resume_evidence(data, automatic):
+    """Record the supervisor's declared restart mode before reconciliation."""
+    m = data["metrics"]
+    if automatic:
+        if not data.get("pendingProcessRecovery"):
+            m["interruptionsDetected"] += 1
+            data["pendingProcessRecovery"] = True
+    else:
+        m["manualInterventions"] += 1
+
+
+def complete_process_recovery(data):
+    if data.pop("pendingProcessRecovery", False):
+        data["metrics"]["interruptionsRecovered"] += 1
+
+
+def supervise(argv, checkpoint, max_restarts=2):
+    """Restart a crashed worker only from its existing checkpoint."""
+    child_args = [arg for arg in argv if arg != "--supervise"]
+    for attempt in range(max_restarts + 1):
+        code = subprocess.run([sys.executable, "-m", "textgenhub.endurance", *child_args]).returncode
+        # 2 is a deliberate qualification failure, and interrupts must stop.
+        if code in (0, 2, 130, -2, 3221225786) or not checkpoint.exists() or attempt == max_restarts:
+            return code
+        child_args = [arg for arg in child_args if arg not in ("--resume", "--automatic-resume")]
+        child_args += ["--resume", "--automatic-resume"]
+    return 1
 
 
 def verdict(data, now):
@@ -69,7 +98,9 @@ def verdict(data, now):
     pending = any(r["phase"] != "verified" for c in data["conversations"] for r in c["requests"])
     bad = ("retrievalFailed", "identityViolations", "duplicateSubmissions", "unintendedCreations",
            "unintendedDeletions", "lostCompletedResponses", "manualInterventions", "restrictions", "outages")
-    passed = (bool(data.get("testedCommit")) and data.get("lastRound", data["started"]) >=
+    observed = all(m[k] is not None for k in ("duplicateSubmissions", "unintendedCreations", "unintendedDeletions"))
+    passed = (observed and data.get("scopeChecks", 0) >= 2 and data.get("duplicateChecks", 0) == m["submitted"] and
+              bool(data.get("testedCommit")) and data.get("lastRound", data["started"]) >=
               data["started"] + data["duration"] - 2 * data["interval"] and
               data["duration"] >= 28800 and elapsed >= data["duration"] and len(rounds) >= 2 and min(rounds) >= 2 and
               not pending and m["submitted"] == m["completed"] == m["retrievalSucceeded"] and
@@ -114,12 +145,39 @@ async def run(path, data, browser_interrupt=False):
         data["updated"] = time.time()
         save(path, data)
 
+    async def verify_scope():
+        # Inspect actual open tabs and re-open each addressed conversation.
+        # This cannot detect a chat created and closed between observations.
+        try:
+            results = await asyncio.gather(*(asyncio.to_thread(Conversation(c["handle"]).verify, include_visible=True)
+                                             for c in data["conversations"]))
+            if any(not r.get("verified") or r.get("conversationId") != c["id"]
+                   for c, r in zip(data["conversations"], results)):
+                m["identityViolations"] += 1
+                raise RuntimeError("identity_mismatch")
+            visible = set().union(*(set(r["visibleConversationIds"]) for r in results))
+            if "initialVisible" not in data:
+                data["initialVisible"] = sorted(visible | {c["id"] for c in data["conversations"]})
+            unexpected = visible - set(data["initialVisible"])
+            data["unexpectedVisible"] = sorted(set(data.get("unexpectedVisible", [])) | unexpected)
+            m["unintendedCreations"] = len(data["unexpectedVisible"])
+            m["unintendedDeletions"] = 0  # Every addressed identity was accessible in this observation.
+            data["scopeChecks"] = data.get("scopeChecks", 0) + 1
+            persist()
+            return True
+        except (ConversationError, RuntimeError, KeyError):
+            m["unintendedDeletions"] = None
+            if "scope_unverified" not in data["coverageGaps"]:
+                data["coverageGaps"].append("scope_unverified")
+            persist()
+            return False
+
     async def recover(c, r):
         client = Conversation(c["handle"])
         try:
             status = await asyncio.to_thread(client.wait, r["id"], timeout=3600, poll_interval=15)
             if status.get("reason") == "duplicate_user_turn":
-                m["duplicateSubmissions"] += 1
+                m["duplicateSubmissions"] = (m["duplicateSubmissions"] or 0) + 1
                 r["error"] = "duplicate_user_turn"
                 persist()
                 return False
@@ -148,17 +206,24 @@ async def run(path, data, browser_interrupt=False):
             registry = await asyncio.to_thread(Conversation.list)
             item = next((entry for entry in registry["conversations"] if entry["handle"] == c["handle"]), None)
             record = next((entry for entry in (item or {}).get("requests", []) if entry["requestId"] == r["id"]), {})
-            if record.get("submissionCount", 0) > 1 or record.get("observedUserTurnCount", 0) > 1:
-                m["duplicateSubmissions"] += 1
+            count = record.get("observedUserTurnCount", 0)
+            if record.get("submissionCount", 0) > 1 or count > 1:
+                m["duplicateSubmissions"] = (m["duplicateSubmissions"] or 0) + 1
                 r["error"] = "duplicate_submission"
                 persist()
                 return False
+            if count != 1:
+                if "duplicate_evidence_missing" not in data["coverageGaps"]:
+                    data["coverageGaps"].append("duplicate_evidence_missing")
             response = await asyncio.to_thread(client.retrieve, r["id"])
             if response.strip() != r["expected"]:
                 r["error"] = "response_mismatch"
                 m["retrievalFailed"] += 1
                 persist()
                 return False
+            if count == 1:
+                m["duplicateSubmissions"] = m["duplicateSubmissions"] or 0
+                data["duplicateChecks"] = data.get("duplicateChecks", 0) + 1
             m["retrievalSucceeded"] += 1
             r["phase"] = "verified"
             r.pop("error", None)
@@ -176,11 +241,15 @@ async def run(path, data, browser_interrupt=False):
     if outstanding:
         if not all(await asyncio.gather(*(recover(c, r) for c, r in outstanding))):
             return
+    complete_process_recovery(data)
+    persist()
     while time.time() < data["started"] + data["duration"]:
         due = data.get("nextRound", data["started"])
         if due > time.time():
             await asyncio.sleep(min(due - time.time(), max(0, data["started"] + data["duration"] - time.time())))
             continue
+        if not await verify_scope():
+            return
         if data.get("lastRound") and time.time() - data["lastRound"] > 2 * data["interval"]:
             if "sampling_gap" not in data["coverageGaps"]:
                 data["coverageGaps"].append("sampling_gap")
@@ -235,6 +304,8 @@ async def run(path, data, browser_interrupt=False):
         # Independent read-only polling and retrieval for every addressed conversation.
         if not all(await asyncio.gather(*(recover(c, r) for c, r in batch))):
             return
+        if not await verify_scope():
+            return
 
 
 def close_browser(session):
@@ -254,9 +325,16 @@ def main():
     parser.add_argument("--duration", type=int, default=28800)
     parser.add_argument("--interval", type=int, default=900)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--automatic-resume", action="store_true",
+                        help="Declare a restart performed by an unattended supervisor")
+    parser.add_argument("--supervise", action="store_true", help="Restart crashed workers up to twice")
     parser.add_argument("--interrupt-browser", action="store_true")
     parser.add_argument("--dedicated-profile-confirmed", action="store_true")
     args = parser.parse_args()
+    if args.automatic_resume and not args.resume:
+        parser.error("--automatic-resume requires --resume")
+    if args.supervise:
+        sys.exit(supervise(sys.argv[1:], args.checkpoint))
     if args.interval < MIN_INTERVAL or args.duration < 1:
         parser.error("interval must be at least 300 seconds and duration positive")
     if args.interrupt_browser and not args.dedicated_profile_confirmed:
@@ -271,7 +349,7 @@ def main():
             if not data.get("testedCommit") or data["testedCommit"] != tested_commit():
                 parser.error("resume requires the same clean tracked source commit")
             if data.get("verdict") != "pass":
-                data["metrics"]["manualInterventions"] += 1
+                resume_evidence(data, args.automatic_resume)
                 save(path, data)
         else:
             if path.exists() or len(set(args.url)) < 2:
@@ -304,11 +382,12 @@ def main():
                       "metrics": data["metrics"], "coverageGaps": data["coverageGaps"],
                       "faultTypes": data.get("faultTypes", []),
                       "conversations": [{"id": c["id"], "requests": len(c["requests"])} for c in data["conversations"]],
-                      "scope": "Observed TextGenHub operations and addressed DOM turns; external changes are not audited."}
+                      "scopeChecks": data.get("scopeChecks", 0), "duplicateChecks": data.get("duplicateChecks", 0),
+                      "scope": "Addressed identities and visible dedicated-profile tabs at observation times; transient or external changes are not fully observable."}
             save(path.with_suffix(path.suffix + ".report.json"), report)
             print(json.dumps(report))
         if data["verdict"] != "pass":
-            sys.exit(1)
+            sys.exit(2)
 
 
 if __name__ == "__main__":
