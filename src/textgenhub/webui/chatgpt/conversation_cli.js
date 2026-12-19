@@ -8,7 +8,7 @@ import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
-import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, baselineMatches } from './lib/request-lifecycle.js';
+import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated } from './lib/request-lifecycle.js';
 import { accountIdentity, restrictionFor, recordRestriction } from './lib/account-restrictions.js';
 import { managedPage, closeOtherPages } from './lib/managed-page.js';
 
@@ -139,8 +139,7 @@ async function requestSnapshot(page, item, req) {
   let dom;
   do {
     dom = await snapshot(page, item);
-    if (dom.problem || (baselineMatches(req, dom.turns) && dom.turns.slice(req.baseline.length)
-      .some(t => t.role === 'user' && [req.promptHash, req.renderedPromptHash].includes(digest(t.text))))) return dom;
+    if (dom.problem || requestHydrated(req, dom.turns)) return dom;
     await sleep(500);
   } while (Date.now() < deadline);
   return dom;

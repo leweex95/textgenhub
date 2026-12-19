@@ -94,6 +94,12 @@ export function baselineMatches(request, turns) {
       (turns[i].legacyText && digest(turns[i].role + ':' + turns[i].legacyText) === hash));
 }
 
+export function requestHydrated(request, turns) {
+  return baselineMatches(request, turns) && turns.slice(request.baseline.length)
+    .some(t => t.role === 'user' && [request.promptHash, request.renderedPromptHash].includes(digest(t.text))) &&
+    turns.slice(request.baseline.length + 1).some(t => t.role === 'assistant');
+}
+
 export function submissionObserved(request, snapshot) {
   if (!snapshot || !Array.isArray(snapshot.turns) || snapshot.problem) return false;
   const { turns } = snapshot;
