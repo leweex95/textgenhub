@@ -21,6 +21,20 @@ describe('Persistent request recovery', function () {
     life.transition(request, 'submission_outcome_uncertain', 1);
     return { item, request, baseline, turns: [...baseline, user('new prompt')] };
   }
+  it('requires an exact prior history, one matching user turn and assistant evidence before acknowledging', () => {
+    const { request, baseline, turns } = fixture();
+    assert.equal(life.baselineMatches(request, baseline.slice(0, 1)), false);
+    assert.equal(life.submissionObserved(request, snap(turns)), false);
+    assert.equal(life.submissionObserved(request, snap([...turns, assistant('answer')])), true);
+    assert.equal(life.submissionObserved(request, snap([...turns, assistant('answer'), user('new prompt')])), false);
+    assert.equal(life.submissionObserved(request, snap([user('changed'), ...turns.slice(1), assistant('answer')])), false);
+  });
+  it('keeps prior assistant identity stable when rich Markdown hydrates', () => {
+    const before = snap([user('question'), { ...assistant('plain'), identity: 'turn-1' }]);
+    const request = { baseline: life.turnBaseline(before) };
+    assert.equal(life.baselineMatches(request, [user('question'), { ...assistant('**plain**'), identity: 'turn-1' }]), true);
+    assert.equal(life.baselineMatches(request, [user('question'), { ...assistant('plain'), identity: 'turn-2' }]), false);
+  });
   it('monitors arbitrarily long generation, flags stalls, and waits for stable completion', () => {
     const { request, turns } = fixture();
     let observation = life.inspectTurns(request, snap([...turns, assistant('partial')], true), 1000, 10000, 30000);
@@ -56,6 +70,25 @@ describe('Persistent request recovery', function () {
     assert.equal(life.inspectTurns(request, snap([...turns, final, { role: 'assistant', text: '', finished: false }]), 3000, 0).state,
       'submission_outcome_uncertain');
     assert.notEqual(request.state, 'completed');
+  });
+  it('matches rendered fenced prompts and ignores explicitly identified agent progress', () => {
+    const prompt = 'Review this\n```json\n{"x":1}\n```';
+    const item = { requests: {} };
+    const req = life.prepareRequest(item, 'r', prompt, []);
+    life.transition(req, 'submission_outcome_uncertain');
+    const observation = life.inspectTurns(req, snap([
+      user('Review this {"x":1}'), { role: 'assistant', text: '', intermediate: true, finished: false }, assistant('done')
+    ]), 1, 0);
+    assert.equal(observation.state, 'completed');
+    assert.equal(observation.response, 'done');
+  });
+  it('keeps an agent pause generating even without a stop control', () => {
+    const { request, turns } = fixture();
+    const progress = snap([...turns, { role: 'assistant', text: '', intermediate: true, finished: false }]);
+    life.inspectTurns(request, progress, 100, 10, 20);
+    const observation = life.inspectTurns(request, progress, 100000, 10, 20);
+    assert.equal(observation.state, 'generating');
+    assert.equal(observation.stalled, true);
   });
   it('classifies outages, authentication, limits, context, unavailable chats and malformed DOM', () => {
     const { request, turns } = fixture();

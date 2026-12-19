@@ -292,7 +292,7 @@ async def run(path, data, browser_interrupt=False):
         if first and browser_interrupt:
             try:
                 await asyncio.to_thread(close_browser, data["session"])
-            except (OSError, RuntimeError, subprocess.CalledProcessError):
+            except (OSError, RuntimeError, subprocess.SubprocessError):
                 data["coverageGaps"].append("browser_interruption_failed")
                 persist()
                 return
@@ -311,7 +311,7 @@ async def run(path, data, browser_interrupt=False):
 def close_browser(session):
     script = Path(__file__).parent / "webui" / "chatgpt" / "endurance-browser.js"
     subprocess.run(["node", str(script), str(session)], check=True, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL)
+                   stderr=subprocess.DEVNULL, timeout=60)
 
 
 def main():
@@ -330,6 +330,8 @@ def main():
     parser.add_argument("--supervise", action="store_true", help="Restart crashed workers up to twice")
     parser.add_argument("--interrupt-browser", action="store_true")
     parser.add_argument("--dedicated-profile-confirmed", action="store_true")
+    parser.add_argument("--managed-profile-authorized", action="store_true",
+                        help="Operator authorizes closing all tabs and restarting the verified profile")
     args = parser.parse_args()
     if args.automatic_resume and not args.resume:
         parser.error("--automatic-resume requires --resume")
@@ -337,8 +339,8 @@ def main():
         sys.exit(supervise(sys.argv[1:], args.checkpoint))
     if args.interval < MIN_INTERVAL or args.duration < 1:
         parser.error("interval must be at least 300 seconds and duration positive")
-    if args.interrupt_browser and not args.dedicated_profile_confirmed:
-        parser.error("browser interruption requires --dedicated-profile-confirmed")
+    if args.interrupt_browser and not (args.dedicated_profile_confirmed or args.managed_profile_authorized):
+        parser.error("browser interruption requires explicit profile authorization")
     path = args.checkpoint.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with exclusive(path.with_suffix(path.suffix + ".lock")):

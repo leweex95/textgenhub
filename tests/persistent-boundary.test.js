@@ -95,6 +95,20 @@ describe('Combined persistent transport boundaries', function () {
     assert.equal(read().submissions, 0);
   });
 
+  it('recovers a newly created conversation only with its exact original prompt and identity', () => {
+    const handle = ok(['create', '--session', '0']).handle;
+    const id = '21234567-89ab-cdef-0123-456789abcdef';
+    const child = spawnSync(process.execPath, args(...submit(handle, 'new')), {
+      env: { ...env, TGH_TEST_FAULT: 'after-submit', TGH_TEST_NEW_ID: id }, input: 'first', encoding: 'utf8'
+    });
+    assert.equal(child.status, 77);
+    const recover = ['recover-created', '--handle', handle, '--request-id', 'new', '--id', id];
+    assert.notEqual(run(recover, 'different').status, 0);
+    assert.equal(ok(recover, 'first').conversationId, id);
+    assert.equal(ok(status(handle, 'new')).state, 'completed');
+    assert.equal(read().submissions, 1);
+  });
+
   it('keeps partial generation pending and refuses wrong navigation and inaccessible targets', () => {
     ok(submit(handles[0], 'r1'), 'first');
     const data = read();

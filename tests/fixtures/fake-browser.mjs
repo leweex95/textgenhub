@@ -13,6 +13,7 @@ class Page {
   async close() { pages.splice(pages.indexOf(this), 1); }
   async $eval() { return this.profile + '/Default'; }
   async waitForSelector() {}
+  async waitForFunction() {}
   async evaluate() {
     const data = read();
     const id = this.address.split('/').at(-1);
@@ -34,7 +35,12 @@ export async function prepareComposerAndSubmit(page, prompt, _debug, _speed, bef
   await before();
   if (process.env.TGH_TEST_FAULT === 'before-submit') process.exit(76);
   const data = read();
-  const id = page.url().split('/').at(-1);
+  let id = page.url().split('/').at(-1);
+  if (!id && process.env.TGH_TEST_NEW_ID) {
+    id = process.env.TGH_TEST_NEW_ID;
+    page.address = 'https://chatgpt.com/c/' + id;
+    data.chats[id] = [];
+  }
   data.chats[id].push({ role: 'user', text: prompt }, { role: 'assistant', text: 'answer:' + prompt, finished: true });
   data.submissions = (data.submissions || 0) + 1;
   write(data);

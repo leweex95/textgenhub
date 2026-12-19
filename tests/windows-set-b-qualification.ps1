@@ -6,6 +6,7 @@ param(
     [int]$Session = 0,
     [string]$Checkpoint = "$env:LOCALAPPDATA\textgenhub\qualification\overnight.json",
     [switch]$DedicatedProfileConfirmed,
+    [switch]$ManagedProfileAuthorized,
     [switch]$Resume,
     [switch]$AutomaticResume,
     [switch]$SupervisorConfirmed
@@ -26,19 +27,24 @@ try {
         poetry run textgenhub sessions list
         if ($LASTEXITCODE -ne 0) { throw 'Session inspection failed.' }
     } elseif ($Mode -eq 'Recovery') {
-        if (!$DedicatedProfileConfirmed -or $ConversationUrl.Count -lt 1) {
-            throw 'Supply a dedicated profile confirmation and one test conversation.'
+        if ((!$DedicatedProfileConfirmed -and !$ManagedProfileAuthorized) -or $ConversationUrl.Count -lt 1) {
+            throw 'Supply profile authorization and one test conversation.'
         }
         & .\tests\windows-persistent-conversation.ps1 -ConversationUrl $ConversationUrl[0] -Session $Session
         if ($LASTEXITCODE -ne 0) { throw 'Persistent conversation check failed. Inspect before retrying.' }
-        & .\tests\windows-conversation-recovery.ps1 -Live -ConversationUrl $ConversationUrl[0] -Session $Session -InterruptBrowser -DedicatedProfileConfirmed
+        $recoveryOptions = @{ Live = $true; ConversationUrl = $ConversationUrl[0]; Session = $Session; InterruptBrowser = $true }
+        if ($DedicatedProfileConfirmed) { $recoveryOptions.DedicatedProfileConfirmed = $true }
+        if ($ManagedProfileAuthorized) { $recoveryOptions.ManagedProfileAuthorized = $true }
+        & .\tests\windows-conversation-recovery.ps1 @recoveryOptions
         if ($LASTEXITCODE -ne 0) { throw 'Browser recovery check failed. Inspect the saved request.' }
     } elseif ($Mode -eq 'Endurance') {
-        if (!$DedicatedProfileConfirmed) { throw 'Dedicated profile confirmation required.' }
+        if (!$DedicatedProfileConfirmed -and !$ManagedProfileAuthorized) { throw 'Profile authorization required.' }
         if ($AutomaticResume -and (!$Resume -or !$SupervisorConfirmed)) {
             throw 'Automatic resume requires an unattended supervisor confirmation.'
         }
-        $options = @{ Checkpoint = $Checkpoint; InterruptBrowser = $true; DedicatedProfileConfirmed = $true }
+        $options = @{ Checkpoint = $Checkpoint; InterruptBrowser = $true }
+        if ($DedicatedProfileConfirmed) { $options.DedicatedProfileConfirmed = $true }
+        if ($ManagedProfileAuthorized) { $options.ManagedProfileAuthorized = $true }
         if ($Resume) { $options.Resume = $true }
         else { $options.ConversationUrl = $ConversationUrl; $options.Session = $Session }
         $options.Supervise = $true

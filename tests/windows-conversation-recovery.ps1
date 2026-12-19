@@ -5,7 +5,8 @@ param(
     [string] $Poetry = 'poetry',
     [switch] $Live,
     [switch] $InterruptBrowser,
-    [switch] $DedicatedProfileConfirmed
+    [switch] $DedicatedProfileConfirmed,
+    [switch] $ManagedProfileAuthorized
 )
 $ErrorActionPreference = 'Stop'
 Push-Location (Resolve-Path (Join-Path $PSScriptRoot '..'))
@@ -15,8 +16,8 @@ try {
     Write-Host 'PASS: deterministic recovery tests.'
     & node .\node_modules\mocha\bin\mocha.js tests/persistent-boundary.test.js --timeout 120000
     if ($LASTEXITCODE -ne 0) { throw 'Combined boundary tests failed.' }
-    if ($InterruptBrowser -and (!$Live -or !$DedicatedProfileConfirmed)) {
-        throw 'Browser interruption requires -Live -DedicatedProfileConfirmed.'
+    if ($InterruptBrowser -and (!$Live -or (!$DedicatedProfileConfirmed -and !$ManagedProfileAuthorized))) {
+        throw 'Browser interruption requires live profile authorization.'
     }
     if (!$Live) { return }
     if ($ConversationUrl -notmatch '^https://chatgpt\.com/c/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/?$') {

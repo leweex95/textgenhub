@@ -2,14 +2,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { readConversationDom, hasExactUserTurn } from './lib/conversation-dom.js';
+import { readConversationDom } from './lib/conversation-dom.js';
 import { globalLogger } from './lib/logger.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
-import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState } from './lib/request-lifecycle.js';
+import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, baselineMatches } from './lib/request-lifecycle.js';
 import { accountIdentity, restrictionFor, recordRestriction } from './lib/account-restrictions.js';
+import { managedPage, closeOtherPages } from './lib/managed-page.js';
 
 // The persistent interface emits its own content-free diagnostics.
 globalLogger.log = () => {};
@@ -96,11 +97,9 @@ function fail(state, reason) {
   return Object.assign(new Error(reason), { state });
 }
 async function openPage(browser, item, fresh) {
-  let page;
+  const page = await managedPage(browser, item.conversationId, conversationIdFrom);
   if (item.conversationId) {
-    page = (await browser.pages()).find(p => conversationIdFrom(p.url()) === item.conversationId);
-    if (!page) {
-      page = await browser.newPage();
+    if (conversationIdFrom(page.url()) !== item.conversationId) {
       const response = await page.goto('https://chatgpt.com/c/' + item.conversationId, { waitUntil: 'domcontentloaded', timeout: 30000 });
       if (response?.status() >= 500) throw fail('service_unavailable', 'service_error');
       if (response?.status() === 404 || response?.status() === 410) throw fail('conversation_unavailable', 'conversation_not_found');
@@ -110,12 +109,41 @@ async function openPage(browser, item, fresh) {
     await page.waitForSelector('main [data-message-author-role], main [data-conversation-role]', { timeout: 15000 });
   } else {
     if (!fresh) throw fail('submission_outcome_uncertain', 'conversation_identity_unknown');
-    page = await browser.newPage();
     await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
     await ensureLoggedIn(page);
     if (page.url() !== 'https://chatgpt.com/') throw fail('conversation_unavailable', 'fresh_page_unverified');
   }
+  await closeOtherPages(browser, page);
   return page;
+}
+// A loaded transcript can still be hydrating its code blocks or agent turns.
+// Capture the submission baseline only after the terminal transcript is stable.
+async function stableBaseline(page, item) {
+  const deadline = Date.now() + 15000;
+  let previous = null;
+  while (Date.now() < deadline) {
+    const dom = await snapshot(page, item);
+    if (dom.problem || dom.generating) throw fail(dom.problem || 'submission_outcome_uncertain', 'previous_generation_active');
+    const last = dom.turns.at(-1);
+    const signature = JSON.stringify(turnBaseline(dom));
+    if ((!last || (last.role === 'assistant' && last.finished === true)) && signature === previous) return dom;
+    previous = signature;
+    await sleep(1000);
+  }
+  throw fail('submission_outcome_uncertain', 'transcript_not_stable');
+}
+// After a browser restart the transcript can render incrementally. Wait for the
+// saved prefix and addressed user turn before classifying a changed history.
+async function requestSnapshot(page, item, req) {
+  const deadline = Date.now() + 15000;
+  let dom;
+  do {
+    dom = await snapshot(page, item);
+    if (dom.problem || (baselineMatches(req, dom.turns) && dom.turns.slice(req.baseline.length)
+      .some(t => t.role === 'user' && [req.promptHash, req.renderedPromptHash].includes(digest(t.text))))) return dom;
+    await sleep(500);
+  } while (Date.now() < deadline);
+  return dom;
 }
 function migrate(req) {
   if (req.state) return req;
@@ -125,7 +153,7 @@ function migrate(req) {
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   const options = Object.fromEntries(args.reduce((acc, arg, i) => { if (arg.startsWith('--')) acc.push([arg.slice(2), args[i + 1]]); return acc; }, []));
-  let operationLock, accountLock, browserLock, browser;
+  let operationLock, targetLock, accountLock, browserLock, browser;
   try {
     if (command === 'restriction-clear') {
       if (!Object.hasOwn(options, 'confirm-provider-available')) throw new Error('Provider availability confirmation required');
@@ -180,6 +208,46 @@ async function main() {
       latest.conversations[handle] = item;
       writeRegistry(latest);
     });
+    if (command === 'recover-created') {
+      // Explicit operator-supplied identity for an interrupted first submission.
+      // The original prompt must match the durable hash and the sole remote turn.
+      const req = item.requests[options['request-id']];
+      const candidate = conversationIdFrom(options.id || options.url);
+      const prompt = fs.readFileSync(0, 'utf8');
+      if (item.conversationId || !candidate || !req || req.state !== 'submission_outcome_uncertain' ||
+          !Array.isArray(req.baseline) || req.baseline.length || digest(prompt) !== req.promptHash ||
+          Object.values(registry.conversations).some(c => c.handle !== handle && c.conversationId === candidate))
+        throw fail('submission_outcome_uncertain', 'creation_recovery_denied');
+      targetLock = await takeLock(registryPath + '.conversation.' + identityKey({ conversationId: candidate }) + '.lock');
+      const session = getSession(item.session);
+      const lockPath = sessionsPath + '.' + (session.debugPort || 9222) + '.lock';
+      if (req.lockOwner && fs.existsSync(lockPath)) {
+        try { reconcilePersistentLock(lockPath, req.lockOwner); } catch {}
+      }
+      accountLock = await takeLock(registryPath + '.account.' + accountIdentity(session) + '.lock');
+      browserLock = await takeLock(lockPath);
+      try {
+        ({ browser } = await connected(session));
+        await verifyProfile(browser, session);
+        const addressed = { ...item, conversationId: candidate };
+        const page = await openPage(browser, addressed, false);
+        const dom = await snapshot(page, addressed);
+        if (dom.turns.filter(t => t.role === 'user').length !== 1 || dom.turns[0]?.role !== 'user' ||
+            digest(dom.turns[0].text) !== renderedPromptDigest(prompt))
+          throw fail('submission_outcome_uncertain', 'creation_turn_unverified');
+        item.conversationId = candidate;
+        item.conversationUrl = 'https://chatgpt.com/c/' + candidate;
+        req.conversationId = candidate;
+        req.renderedPromptHash = renderedPromptDigest(prompt);
+        transition(req, 'submitted');
+        await save();
+        return result(handle, options['request-id'], item, 'submitted');
+      } finally {
+        if (browser) { await browser.disconnect().catch(() => {}); browser = null; }
+        browserLock.releaseIfSafe(); browserLock = null;
+        accountLock.releaseIfSafe(); accountLock = null;
+      }
+    }
     if (command === 'verify') {
       if (!item.conversationId) throw fail('conversation_unavailable', 'conversation_identity_unknown');
       const session = getSession(item.session);
@@ -242,6 +310,7 @@ async function main() {
       return result(handle, id, item, 'service_unavailable', { retryAfterMs: retryDelay(item.breaker, Date.now()) });
     const attempts = command === 'submit' ? 1 : 3;
     for (let attempt = 0; attempt < attempts; attempt++) {
+      let phase = 'connect';
       try {
         accountLock = await takeLock(registryPath + '.account.' + accountKey + '.lock');
         const restriction = await transaction(r => restrictionFor(r, accountKey));
@@ -253,13 +322,18 @@ async function main() {
             Object.values(c.requests || {}).map(q => q.lockOwner).filter(Boolean)));
           reconcileRegisteredPersistentLock(lockPath, owners);
         });
+        phase = 'connect';
         ({ browser } = await connected(session));
+        phase = 'profile';
         await verifyProfile(browser, session);
+        phase = 'open';
         const page = await openPage(browser, item, command === 'submit' && !item.conversationId);
+        phase = 'observe';
         if (command === 'submit') {
+          phase = 'baseline';
           const prompt = fs.readFileSync(0, 'utf8');
           if (!prompt.trim()) throw fail('failed', 'Prompt is required');
-          const before = await snapshot(page, item);
+          const before = await stableBaseline(page, item);
           if (before.problem) throw fail(before.problem, 'service_condition');
           if (before.generating) throw fail('submission_outcome_uncertain', 'previous_generation_active');
           if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
@@ -269,21 +343,33 @@ async function main() {
           transition(req, 'submission_outcome_uncertain');
           await save();
           browserLock.mark('submission_uncertain');
+          phase = 'composer';
           await prepareComposerAndSubmit(page, prompt, false, null, async () => {
+            phase = 'pre_submit_validation';
+            await closeOtherPages(browser, page);
             if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
             else if (page.url() !== 'https://chatgpt.com/') throw new Error('Fresh conversation changed');
             const current = await snapshot(page, item);
             if (current.generating || current.problem || JSON.stringify(turnBaseline(current)) !== JSON.stringify(req.baseline))
-              throw new Error('Conversation changed before submission');
+              throw fail('submission_outcome_uncertain', 'history_changed_before_submit');
+            phase = 'submit';
           });
+          phase = 'acknowledgement';
           if (!item.conversationId) {
             await page.waitForFunction(() => /^https:\/\/(chatgpt\.com|chat\.openai\.com)\/c\/[a-f0-9-]+/i.test(location.href),
               { timeout: 30000 });
-            await page.waitForFunction(hasExactUserTurn, { timeout: 15000 }, prompt.replace(/\s+/g, ' ').trim());
           }
           const afterId = conversationIdFrom(page.url());
           if (!afterId || (item.conversationId && afterId !== item.conversationId))
             throw fail('submission_outcome_uncertain', 'conversation_identity_unknown');
+          const deadline = Date.now() + 180000;
+          let acknowledged = false;
+          while (Date.now() < deadline) {
+            const dom = await snapshot(page, { conversationId: afterId });
+            if (submissionObserved(req, dom)) { acknowledged = true; break; }
+            await sleep(500);
+          }
+          if (!acknowledged) throw fail('submission_outcome_uncertain', 'user_turn_unverified');
           item.conversationId = afterId;
           item.conversationUrl = 'https://chatgpt.com/c/' + afterId;
           req.conversationId = afterId;
@@ -299,7 +385,7 @@ async function main() {
         }
         if (conversationIdFrom(page.url()) !== item.conversationId)
           throw fail('conversation_unavailable', 'identity_mismatch');
-        const observation = inspectTurns(req, await snapshot(page, item), Date.now(), duration(options['stable-ms'], 10000),
+        const observation = inspectTurns(req, await requestSnapshot(page, item, req), Date.now(), duration(options['stable-ms'], 10000),
           duration(options['stall-ms'], 120000));
         if (['authentication_required', 'usage_limit_reached'].includes(observation.state)) {
           await transaction(r => { recordRestriction(r, accountKey, observation.state); writeRegistry(r); });
@@ -346,9 +432,9 @@ async function main() {
         item.breaker = recordOutage(item.breaker, Date.now());
         if (req) observeState(req, { state, reason: error.state ? error.message : 'browser_operation_interrupted' });
         await save();
-        if (command === 'submit') throw fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, 'browser_operation_interrupted');
+        if (command === 'submit') throw fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, phase + '_interrupted');
         if (attempt === attempts - 1 || item.breaker.openUntil > Date.now())
-          return result(handle, id, item, state, { reason: error.state ? error.message : 'browser_operation_interrupted',
+          return result(handle, id, item, state, { reason: error.state ? error.message : phase + '_interrupted',
             ...(temporaryConversation ? { permanent: false } : {}), retryAfterMs: retryDelay(item.breaker, Date.now()) });
       } finally {
         if (browser) { try { await browser.disconnect(); } catch {} browser = null; }
@@ -357,7 +443,11 @@ async function main() {
       }
       await sleep(Math.min(2000, retryDelay(item.breaker, Date.now())));
     }
-  } finally { if (accountLock) accountLock.releaseIfSafe(); if (operationLock) operationLock.releaseIfSafe(); }
+  } finally {
+    if (accountLock) accountLock.releaseIfSafe();
+    if (targetLock) targetLock.releaseIfSafe();
+    if (operationLock) operationLock.releaseIfSafe();
+  }
 }
 main().then(value => console.log(JSON.stringify(value))).catch(error => {
   console.error(JSON.stringify({ error: error.message, state: error.state || 'failed' }));

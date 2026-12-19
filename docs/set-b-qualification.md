@@ -5,8 +5,10 @@ Git and Chrome. Use a clean checkout of the exact candidate SHA. Install
 dependencies and sign in to a dedicated TextGenHub Chrome profile. Choose two
 existing test conversations that may receive prompts. The recovery and
 endurance steps close the entire dedicated browser once. Do not use a profile
-with unrelated tabs or other clients. Obtain permission for the prompts and
-respect provider limits.
+with other clients. The persistent provider closes all other tabs in the
+verified profile, including unrelated and extension tabs, and keeps one
+addressed ChatGPT tab. Use a profile whose tabs may be closed. Obtain permission
+for the prompts and respect provider limits.
 
 ~~~powershell
 git rev-parse HEAD
@@ -68,9 +70,10 @@ restrictions, outages or gaps. Retain the report, private checkpoint, Windows
 and Chrome versions, SHA and operator/supervisor logs. Review the addressed
 conversations. Keep the registry and browser profile private.
 
-Completion requires an explicit `finished_successfully` message status,
-`data-end-turn="true"` or `data-message-end-turn="true"` on that message,
-and stable text. If the deployed UI lacks those markers, the provider returns
+Completion requires the current UI's final-assistant container and final-response
+marker, or an explicit `finished_successfully` message status with an end-turn
+marker, plus stable text and no active stop control. If the deployed UI lacks
+those markers, the provider returns
 `submission_outcome_uncertain` with `completion_unverified`. Do not replay.
 The host test must establish whether the current UI exposes the marker.
 Provider outages, expiry, usage limits and context exhaustion are tested by

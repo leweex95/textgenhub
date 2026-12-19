@@ -9,6 +9,7 @@ param(
     [switch]$Supervise,
     [switch]$InterruptBrowser,
     [switch]$DedicatedProfileConfirmed,
+    [switch]$ManagedProfileAuthorized,
     [switch]$Monitor
 )
 $ErrorActionPreference = 'Stop'
@@ -41,5 +42,6 @@ if ($Resume) {
 if ($InterruptBrowser) { $arguments += '--interrupt-browser' }
 if ($Supervise) { $arguments += '--supervise' }
 if ($DedicatedProfileConfirmed) { $arguments += '--dedicated-profile-confirmed' }
+if ($ManagedProfileAuthorized) { $arguments += '--managed-profile-authorized' }
 & poetry @arguments
 exit $LASTEXITCODE
