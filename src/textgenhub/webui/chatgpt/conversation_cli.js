@@ -7,7 +7,7 @@ import { globalLogger } from './lib/logger.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit, scrapeResponse } from './lib/index.js';
-import { conversationIdFrom, createHandle, attachHandle, assertIdentity } from './lib/conversation-store.js';
+import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
 import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState } from './lib/request-lifecycle.js';
 
 // The persistent interface emits its own content-free diagnostics.
@@ -78,8 +78,13 @@ async function verifyProfile(browser, session) {
       throw fail('service_unavailable', 'profile_mismatch');
   } finally { await diagnostic.close().catch(() => {}); }
 }
-async function snapshot(page) {
-  return page.evaluate(readConversationDom);
+async function snapshot(page, item) {
+  // Capture the URL and transcript in the same page evaluation. A prior URL
+  // check alone cannot detect navigation between the check and extraction.
+  const dom = await page.evaluate(readConversationDom);
+  if (!snapshotMatchesIdentity(item, dom.url))
+    throw fail('conversation_unavailable', 'identity_mismatch');
+  return dom;
 }
 function result(handle, requestId, item, state, extra = {}) {
   // Keep the original T1 status spelling for existing callers.
@@ -202,7 +207,7 @@ async function main() {
         if (command === 'submit') {
           const prompt = fs.readFileSync(0, 'utf8');
           if (!prompt.trim()) throw fail('failed', 'Prompt is required');
-          const before = await snapshot(page);
+          const before = await snapshot(page, item);
           if (before.problem) throw fail(before.problem, 'service_condition');
           if (before.generating) throw fail('submission_outcome_uncertain', 'previous_generation_active');
           if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
@@ -215,7 +220,7 @@ async function main() {
           await prepareComposerAndSubmit(page, prompt, false, null, async () => {
             if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
             else if (page.url() !== 'https://chatgpt.com/') throw new Error('Fresh conversation changed');
-            const current = await snapshot(page);
+            const current = await snapshot(page, item);
             if (current.generating || current.problem || JSON.stringify(turnBaseline(current)) !== JSON.stringify(req.baseline))
               throw new Error('Conversation changed before submission');
           });
@@ -247,7 +252,7 @@ async function main() {
         }
         if (conversationIdFrom(page.url()) !== item.conversationId)
           throw fail('conversation_unavailable', 'identity_mismatch');
-        const observation = inspectTurns(req, await snapshot(page), Date.now(), duration(options['stable-ms'], 10000),
+        const observation = inspectTurns(req, await snapshot(page, item), Date.now(), duration(options['stable-ms'], 10000),
           duration(options['stall-ms'], 120000));
         if (observation.state === 'service_unavailable') throw fail('service_unavailable', 'malformed_or_unavailable_service');
         if (observation.state === 'conversation_unavailable') throw fail('conversation_unavailable', 'conversation_temporarily_inaccessible');

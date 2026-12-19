@@ -17,13 +17,15 @@ packages = [{include = "textgenhub", from = "src"}]
 include = [
     "package.json",
     "package-lock.json",
-    "src/textgenhub/**/*.js",
-    "src/textgenhub/**/*.cjs",
+    "src/textgenhub/core/*.js",
+    "src/textgenhub/core/*.cjs",
+    "src/textgenhub/webui/**/*.js",
     "src/textgenhub/package.json",
     "src/textgenhub/package-lock.json"
 ]
 
 exclude = [
+    "**/node_modules/**",
     "**/__pycache__",
     "**/*.pyc",
     "**/temp",

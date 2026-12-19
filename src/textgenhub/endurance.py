@@ -15,6 +15,23 @@ from .webui.chatgpt import Conversation, ConversationError
 MIN_INTERVAL = 300
 
 
+def tested_commit():
+    """Identify the tracked source checkout, never an unrelated caller's repository."""
+    source = Path(__file__).resolve()
+    try:
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(source.parent), *args],
+                                           stderr=subprocess.DEVNULL, text=True).strip()
+        root = Path(git("rev-parse", "--show-toplevel")).resolve()
+        relative = source.relative_to(root).as_posix()
+        git("ls-files", "--error-unmatch", "--", relative)
+        if git("status", "--porcelain", "--untracked-files=no"):
+            return None
+        return git("rev-parse", "HEAD")
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+
+
 def save(path, data):
     temp = path.with_suffix(path.suffix + ".tmp")
     with temp.open("w", encoding="utf-8") as stream:
@@ -52,7 +69,9 @@ def verdict(data, now):
     pending = any(r["phase"] != "verified" for c in data["conversations"] for r in c["requests"])
     bad = ("retrievalFailed", "identityViolations", "duplicateSubmissions", "unintendedCreations",
            "unintendedDeletions", "lostCompletedResponses", "manualInterventions", "restrictions", "outages")
-    passed = (data["duration"] >= 28800 and elapsed >= data["duration"] and len(rounds) >= 2 and min(rounds) >= 2 and
+    passed = (bool(data.get("testedCommit")) and data.get("lastRound", data["started"]) >=
+              data["started"] + data["duration"] - 2 * data["interval"] and
+              data["duration"] >= 28800 and elapsed >= data["duration"] and len(rounds) >= 2 and min(rounds) >= 2 and
               not pending and m["submitted"] == m["completed"] == m["retrievalSucceeded"] and
               set(data.get("faultTypes", [])) >= {"client", "browser"} and
               m["interruptionsDetected"] > 0 and
@@ -129,7 +148,7 @@ async def run(path, data, browser_interrupt=False):
             registry = await asyncio.to_thread(Conversation.list)
             item = next((entry for entry in registry["conversations"] if entry["handle"] == c["handle"]), None)
             record = next((entry for entry in (item or {}).get("requests", []) if entry["requestId"] == r["id"]), {})
-            if record.get("submissionCount", 0) > 1:
+            if record.get("submissionCount", 0) > 1 or record.get("observedUserTurnCount", 0) > 1:
                 m["duplicateSubmissions"] += 1
                 r["error"] = "duplicate_submission"
                 persist()
@@ -249,6 +268,8 @@ def main():
             data = json.loads(path.read_text(encoding="utf-8"))
             if data.get("schema") != 1:
                 parser.error("unsupported checkpoint schema")
+            if not data.get("testedCommit") or data["testedCommit"] != tested_commit():
+                parser.error("resume requires the same clean tracked source commit")
             if data.get("verdict") != "pass":
                 data["metrics"]["manualInterventions"] += 1
                 save(path, data)
@@ -260,7 +281,7 @@ def main():
             identities = [entries.get(client.handle) for client in clients]
             if None in identities or len(set(identities)) != len(clients):
                 parser.error("conversation URLs must address distinct existing conversations")
-            data = dict(schema=1, started=time.time(), duration=args.duration, interval=args.interval,
+            data = dict(schema=1, testedCommit=tested_commit(), started=time.time(), duration=args.duration, interval=args.interval,
                         session=args.session, metrics=metrics(), coverageGaps=[], faultTypes=[],
                         conversations=[dict(handle=c.handle, id=identity, requests=[])
                                        for c, identity in zip(clients, identities)])
@@ -269,6 +290,8 @@ def main():
             asyncio.run(run(path, data, args.interrupt_browser))
         finally:
             data["updated"] = time.time()
+            if data.get("testedCommit") != tested_commit() and "source_changed" not in data["coverageGaps"]:
+                data["coverageGaps"].append("source_changed")
             data["metrics"]["lostCompletedResponses"] = sum(
                 1 for c in data["conversations"] for r in c["requests"]
                 if r.get("completed") and r["phase"] != "verified")
@@ -276,6 +299,8 @@ def main():
             save(path, data)
             report = {"schema": 1, "verdict": data["verdict"], "started": data["started"],
                       "updated": data["updated"], "duration": data["duration"], "interval": data["interval"],
+                      "testedCommit": data.get("testedCommit"),
+                      "elapsedSeconds": max(0, data["updated"] - data["started"]),
                       "metrics": data["metrics"], "coverageGaps": data["coverageGaps"],
                       "faultTypes": data.get("faultTypes", []),
                       "conversations": [{"id": c["id"], "requests": len(c["requests"])} for c in data["conversations"]],

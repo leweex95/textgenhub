@@ -58,9 +58,31 @@ describe('Multi-conversation isolation', function () {
     assert.equal(life.inspectTurns(req, { turns: [
       { role: 'user', text: 'secret prompt' }, { role: 'user', text: 'secret prompt' }
     ] }).reason, 'duplicate_user_turn');
+    assert.equal(req.observedUserTurnCount, 2);
     const summary = health.registrySummary({ conversations: { a: {
       handle: 'a', requests: { r: { state: 'completed', response: 'private answer' } }
     } } }, true);
     assert.doesNotMatch(JSON.stringify(summary), /private answer|secret prompt/);
+  });
+  it('rejects replay and alias conflicts using the persisted registry in fresh processes', async () => {
+    const life = await import('../src/textgenhub/webui/chatgpt/lib/request-lifecycle.js');
+    const a = run('attach', '--id', ids[0]).handle;
+    const b = run('attach', '--id', ids[0]).handle;
+    const data = JSON.parse(fs.readFileSync(registry, 'utf8'));
+    const req = life.prepareRequest(data.conversations[a], 'r1', 'prompt', []);
+    life.transition(req, 'submission_outcome_uncertain');
+    fs.writeFileSync(registry, JSON.stringify(data));
+    for (const [handle, id] of [[a, 'r1'], [b, 'r1'], [b, 'r2']]) {
+      const child = spawnSync(process.execPath, [cli, 'submit', '--handle', handle, '--request-id', id], { env, encoding: 'utf8' });
+      assert.notEqual(child.status, 0);
+      assert.match(child.stderr, /refusing replay|outstanding/);
+    }
+    assert.equal(JSON.parse(fs.readFileSync(registry, 'utf8')).conversations[a].requests.r1.state, 'submission_outcome_uncertain');
+  });
+  it('fails closed on a truncated registry without replacing it', () => {
+    fs.writeFileSync(registry, '{"conversations":');
+    const child = spawnSync(process.execPath, [cli, 'attach', '--id', ids[0]], { env, encoding: 'utf8' });
+    assert.notEqual(child.status, 0);
+    assert.equal(fs.readFileSync(registry, 'utf8'), '{"conversations":');
   });
 });

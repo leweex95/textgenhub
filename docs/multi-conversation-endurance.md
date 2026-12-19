@@ -82,6 +82,11 @@ attempts to bypass authentication or limits.
 
 From the repository root, install and inspect sessions.
 
+Run qualification from a clean Git checkout. The runner records the tracked
+source commit and refuses resume with a different or dirty checkout. Installed
+wheels without a tracked source checkout can run smoke checks, but cannot
+qualify. Keep the checkout unchanged throughout the run.
+
 ~~~powershell
 poetry install
 npm ci
@@ -119,6 +124,30 @@ TextGenHub version, Windows and Chrome versions, session index and timestamps.
 The checkpoint stores identifiers and test nonce values. The separate private
 conversation registry also stores responses. Do not publish either registry or
 browser profile. Do not rerun an uncertain request manually.
+
+To stop, press Ctrl+C once in the runner window and wait for the command to
+return. Check the monitor and checkpoint before resuming. Do not start a second
+runner against the same checkpoint. An interrupted submission may remain
+uncertain and require inspection of the original conversation.
+
+For Set B, retain the report and checkpoint privately, record the checkout SHA
+and host versions, and review the report before signing off.
+
+~~~powershell
+git rev-parse HEAD
+git status --short
+Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion
+node --version
+python --version
+Get-Content -Raw -LiteralPath "$checkpoint.report.json" | ConvertFrom-Json
+~~~
+
+Require a zero runner exit and a report with `verdict: pass`, the matching
+`testedCommit`, at least 28800 elapsed seconds, both fault types, matching
+request and retrieval counts, and zero violation counters. Review the browser
+version and addressed conversations separately. The runner records observed
+matching user turns and local journal transitions. It cannot audit external
+creation or deletion.
 
 The runner submits nonce prompts to the existing conversations. It terminates
 a child caller after acknowledgement, and with the explicit browser flag closes

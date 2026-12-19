@@ -19,6 +19,7 @@ export function registrySummary(registry, health = false) {
       requestId, state: req.state || ({ complete: 'completed', uncertain: 'submission_outcome_uncertain' }[req.status] || req.status),
       observation: states.has(req.lastObservation?.state) ? req.lastObservation.state : undefined,
       submissionCount: (req.history || []).filter(event => event.state === 'submitted').length,
+      observedUserTurnCount: req.observedUserTurnCount || 0,
       updatedAt: req.updatedAt || null
     }));
     return { handle: item.handle, conversationId: item.conversationId, session: item.session,

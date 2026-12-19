@@ -24,7 +24,8 @@ export function readConversationDom() {
         text: (body?.innerText || body?.textContent || '').trim() };
     });
   }
-  return { turns, problem, generating: !!document.querySelector('button[aria-label*="Stop streaming"],button[data-testid="stop-button"],button[aria-label="Stop generating"]') };
+  return { turns, problem, url: typeof location === 'undefined' ? null : location.href,
+    generating: !!document.querySelector('button[aria-label*="Stop streaming"],button[data-testid="stop-button"],button[aria-label="Stop generating"]') };
 }
 
 export function hasExactUserTurn(expected) {

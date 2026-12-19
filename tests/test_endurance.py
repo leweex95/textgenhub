@@ -7,12 +7,18 @@ from textgenhub import endurance as e
 
 
 def test_verdict_requires_overnight_and_both_faults():
-    data = dict(started=0, duration=28800, interval=900, metrics=e.metrics(),
+    data = dict(started=0, duration=28800, interval=900, testedCommit="a" * 40, lastRound=27900, metrics=e.metrics(),
                 coverageGaps=[], faultTypes=["client", "browser"],
                 conversations=[{"requests": [{"phase": "verified"}] * 2} for _ in range(2)])
     data["metrics"].update(submitted=4, completed=4, retrievalSucceeded=4,
                            interruptionsDetected=2, interruptionsRecovered=2)
     assert e.verdict(data, 28800) == "pass"
+    data["lastRound"] = 0
+    assert e.verdict(data, 28800) == "incomplete"
+    data["lastRound"] = 27900
+    data["testedCommit"] = None
+    assert e.verdict(data, 28800) == "incomplete"
+    data["testedCommit"] = "a" * 40
     data["duration"] = 60
     assert e.verdict(data, 28800) == "incomplete"
     data["duration"] = 28800
