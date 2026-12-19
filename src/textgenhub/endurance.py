@@ -155,7 +155,10 @@ async def run(path, data, browser_interrupt=False):
                 errors = [r for r in results if isinstance(r, BaseException)]
                 if not errors:
                     break
-                if any(not isinstance(e, ConversationError) or e.state != "service_unavailable" for e in errors):
+                states = [getattr(e, "state", "operation_failed") for e in errors]
+                data["lastScopeErrors"] = states
+                if any(not isinstance(e, ConversationError) or e.state not in (
+                        "service_unavailable", "conversation_unavailable") for e in errors):
                     raise RuntimeError("scope_unavailable")
                 if attempt == 4:
                     raise RuntimeError("scope_unavailable")
@@ -425,6 +428,8 @@ def main():
                       "faultTypes": data.get("faultTypes", []),
                       "conversations": [{"id": c["id"], "requests": len(c["requests"])} for c in data["conversations"]],
                       "scopeChecks": data.get("scopeChecks", 0), "duplicateChecks": data.get("duplicateChecks", 0),
+                      "scopeRecoveryAttempts": data.get("scopeRecoveryAttempts", 0),
+                      "lastScopeErrors": data.get("lastScopeErrors", []),
                       "scope": "Addressed identities and visible dedicated-profile tabs at observation times; transient or external changes are not fully observable."}
             save(path.with_suffix(path.suffix + ".report.json"), report)
             print(json.dumps(report))

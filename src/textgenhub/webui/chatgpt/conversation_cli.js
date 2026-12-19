@@ -260,6 +260,10 @@ async function main() {
         const visibleConversationIds = Object.hasOwn(options, 'include-visible')
           ? [...new Set((await browser.pages()).map(p => conversationIdFrom(p.url())).filter(Boolean))] : undefined;
         return { handle, conversationId: item.conversationId, verified: true, visibleConversationIds };
+      } catch (error) {
+        if (error.state) throw error;
+        if (classifyProblem(error) === 'authentication_required') throw fail('authentication_required', 'authentication');
+        throw fail('service_unavailable', 'browser_verification_interrupted');
       } finally {
         if (browser) { await browser.disconnect().catch(() => {}); browser = null; }
         browserLock.releaseIfSafe(); browserLock = null;

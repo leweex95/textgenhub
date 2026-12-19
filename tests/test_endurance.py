@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from textgenhub import endurance as e
 
 
@@ -120,7 +122,8 @@ def test_scope_and_duplicate_evidence_are_observed(tmp_path):
     assert e.verdict(data, data["started"] + 0.1) == "fail"
 
 
-def test_scope_retries_transient_browser_startup(tmp_path):
+@pytest.mark.parametrize("state", ["service_unavailable", "conversation_unavailable"])
+def test_scope_retries_transient_browser_startup(tmp_path, state):
     import time
 
     calls = []
@@ -132,7 +135,7 @@ def test_scope_retries_transient_browser_startup(tmp_path):
         def verify(self, **kwargs):
             calls.append(self.handle)
             if len(calls) <= 2:
-                raise e.ConversationError("service_unavailable", "starting")
+                raise e.ConversationError(state, "starting")
             return dict(verified=True, conversationId=self.handle, visibleConversationIds=["a", "b"])
 
         def wait(self, *args, **kwargs):
