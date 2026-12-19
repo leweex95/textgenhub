@@ -5,8 +5,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { acquireAttemptLock } from './lib/attempt-lock.js';
 import { classifyBrowserFailure } from './lib/errors.js';
-import { readConversationScope, writeConversationScope, prepareScopedChat, verifyScopedResponse } from './lib/conversation-scope.js';
-import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, sendPrompt, deleteConversation } from './lib/index.js';
+import { selectChatGPTModel, validateModelSelection } from './lib/model-selection.js';
+import { readConversationScope, writeConversationScope, prepareFreshChat, prepareScopedChat, verifyScopedResponse } from './lib/conversation-scope.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -172,6 +172,9 @@ function usage() {
   console.log('  --max-trials TRIALS     Maximum number of retries on rate limit (default: 10)');
   console.log('  --typing-speed SPEED    Typing speed in seconds per character (default: null for instant paste, > 0 for character-by-character typing)');
   console.log('  --session INDEX         Explicit session index to use (see: poetry run textgenhub sessions list)');
+  console.log('  --model LABEL           Exact ChatGPT model picker label');
+  console.log('  --effort LABEL          Exact Power level (e.g. High)');
+  console.log('  --selection-failure MODE  error (default) or warn');
   console.log('  --close, -c             Close browser session after completion (default: keep open)');
   console.log('  --delete-chat           Use a fresh disposable chat and delete it afterwards (default for prompts)');
   console.log('  --keep-chat             Keep and resume a persistent conversation (explicit opt-out)');
@@ -197,6 +200,15 @@ function parseArgs() {
   const out = { prompt: null, promptStdin: false, format: 'json', debug: false, timeout: 120, maxTrials: 10, raw: false, closeBrowser: false, typingSpeed: null, sessionIndex: null, deleteChat: null, deleteConversationId: null };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
+    if (['--model', '--effort', '--selection-failure'].includes(a)) {
+      const value = args[++i];
+      if (!value || value.startsWith('--')) {
+        console.error(`Missing value for ${a}`);
+        process.exit(2);
+      }
+      out[({ '--model': 'model', '--effort': 'effort', '--selection-failure': 'selectionFailure' })[a]] = value;
+      continue;
+    }
     if (a === '--help' || a === '-h') {
       usage();
     }
@@ -305,7 +317,13 @@ function parseArgs() {
 }
 
 (async function main() {
-  const { prompt, format, debug, timeout, maxTrials, raw, closeBrowser, typingSpeed, sessionIndex, deleteChat: requestedDeleteChat, deleteConversationId } = parseArgs();
+  const { prompt, format, debug, timeout, maxTrials, raw, closeBrowser, typingSpeed, sessionIndex, deleteChat: requestedDeleteChat, deleteConversationId, model, effort, selectionFailure = 'error' } = parseArgs();
+  try { validateModelSelection(model, effort, selectionFailure); }
+  catch (error) { console.error(error.message); process.exit(2); }
+  if ((model != null || effort != null) && !prompt) {
+    console.error('Model selection requires a prompt');
+    process.exit(2);
+  }
   const deleteChat = requestedDeleteChat ?? Boolean(prompt);
   const scopeFile = process.env.TEXTGENHUB_CONVERSATION_SCOPE_FILE;
   if (scopeFile && (!prompt || deleteChat || deleteConversationId || maxTrials !== 1)) {
@@ -323,6 +341,8 @@ function parseArgs() {
     console.error(`Invalid format: ${format}. Must be 'json' or 'html'`);
     process.exit(2);
   }
+
+  const { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, sendPrompt, deleteConversation } = await import('./lib/index.js');
 
   let browser, page, browserLaunched = false, disposableStarted = false, deletionAttempted = false;
   const priorConversationIds = new Set();
@@ -460,21 +480,7 @@ function parseArgs() {
     }
     if (deleteChat) {
       stage = 'fresh_chat';
-      // Successful deletion normally returns to the empty homepage. Reuse it
-      // rather than fetching the conversation list again on every prompt.
-      const current = new URL(page.url());
-      const alreadyFresh = current.origin === 'https://chatgpt.com' && current.pathname === '/' && !current.search &&
-        await page.evaluate(() => !document.querySelector('main article, main [data-message-author-role]') &&
-          ![...document.querySelectorAll('#prompt-textarea, textarea')].some(el => (el.value || el.textContent || '').trim()));
-      if (!alreadyFresh) await page.goto('https://chatgpt.com/', { waitUntil: 'networkidle2' });
-      const fresh = new URL(page.url());
-      if (fresh.origin !== 'https://chatgpt.com' || fresh.pathname !== '/') {
-        throw new Error('Could not open a fresh disposable chat');
-      }
-      // Guard against unexpectedly returning to an existing history item.
-      for (const id of await page.evaluate(() => [...document.querySelectorAll('a[href]')]
-        .filter(a => a.origin === location.origin && /^\/c\/[a-f0-9-]+$/i.test(a.pathname))
-        .map(a => a.pathname.slice(3)))) priorConversationIds.add(id);
+      await prepareFreshChat(page, priorConversationIds);
       disposableStarted = true;
     }
 
@@ -488,17 +494,18 @@ function parseArgs() {
     // Restore last conversation if present AND we didn't just launch the browser.
     // If we just launched the browser, we want a fresh start (new chat).
     if (!scopeFile && !deleteChat && !browserLaunched && selectedSession.lastConversationUrl && typeof selectedSession.lastConversationUrl === 'string') {
-      try {
-        const currentUrl = page.url();
-        if (!currentUrl.includes('/c/') || currentUrl !== selectedSession.lastConversationUrl) {
-          await page.goto(selectedSession.lastConversationUrl, { waitUntil: 'networkidle2' });
-        }
-      } catch {
-        // Ignore navigation failures.
+      stage = 'fresh_chat';
+      const expectedId = extractConversationFromUrl(selectedSession.lastConversationUrl);
+      if (!expectedId) throw new Error('Saved ChatGPT conversation URL is invalid');
+      if (page.url() !== selectedSession.lastConversationUrl) {
+        await page.goto(selectedSession.lastConversationUrl, { waitUntil: 'networkidle2' });
       }
-    } else if (!scopeFile && !deleteChat && browserLaunched) {
+      if (extractConversationFromUrl(page.url()) !== expectedId) throw new Error('Saved ChatGPT conversation could not be restored');
+    } else if (!scopeFile && !deleteChat) {
+      stage = 'fresh_chat';
+      await prepareFreshChat(page, priorConversationIds);
       // If we just launched, ensure we clear any stale conversation state from the session data
-      try {
+      if (browserLaunched) try {
         const updated = loadSessions();
         const sessionToUpdate = getSessionByIndex(updated, targetSession);
         if (sessionToUpdate) {
@@ -511,6 +518,13 @@ function parseArgs() {
       }
     }
 
+    if (model != null || effort != null) {
+      stage = 'selection';
+      const result = await selectChatGPTModel(page, { model, effort, failureMode: selectionFailure });
+      if (result?.warning) {
+        console.error(JSON.stringify({ event: 'model_selection_warning', message: result.warning }));
+      }
+    }
     if (!raw && format === 'json') {
       console.log(JSON.stringify({ event: 'prompt_sent', prompt, timestamp: new Date().toISOString() }));
     }
@@ -614,7 +628,9 @@ function parseArgs() {
     }
     if (!raw && format === 'json') {
       const failureClass = classifyBrowserFailure(error);
-      console.error(JSON.stringify({ event: 'error', stage, failure_class: failureClass, ...(debug ? { message: error.message, stack: error.stack } : {}) }));
+      console.error(JSON.stringify({ event: 'error', stage, failure_class: failureClass,
+        ...(error.name === 'ModelSelectionError' ? { selection_reason: error.reason } : {}),
+        ...(debug ? { message: error.message, stack: error.stack } : {}) }));
     } else if (!raw) {
       console.error(`Error: ${error.message}`);
     } else {

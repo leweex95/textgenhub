@@ -55,6 +55,14 @@ Submission and retrieval are separate commands, so they can run in different cal
 
 ### ChatGPT
 
+Use the model and effort labels available in your ChatGPT account.
+
+```powershell
+poetry run textgenhub chatgpt --prompt "Explain recursion" --model "GPT-6 Luna" --effort High --selection-failure error
+```
+
+`--selection-failure warn` logs a warning and continues with the current UI selection if selection fails. The default `error` stops before submission. Both selection arguments are optional.
+
 ```bash
 # Basic
 poetry run textgenhub chatgpt --prompt "Explain quantum computing"

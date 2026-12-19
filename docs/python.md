@@ -21,6 +21,16 @@ response = deepseek.ask("Write a Python function", model="deepseek-flash")
 
 ChatGPT is a web UI provider with session support.
 
+Select the exact labels shown in your account's model picker when needed.
+
+```python
+from textgenhub.webui import chatgpt
+
+response = chatgpt.ask("Explain recursion", model="GPT-6 Luna", effort="High")
+```
+
+Both arguments are optional. Omit them to retain the current UI selection. Available models and Power levels depend on the account and selected model. A selection that cannot be verified stops the request before prompt submission by default. Set `selection_failure="warn"` to emit a `RuntimeWarning` and continue with the current UI selection, which may have changed partially. Invalid argument types and modes always raise an error.
+
 ### Persistent addressed conversations
 
 `Conversation` keeps a small handle and request journal in TextGenHub's application data directory. Pass the handle to a newly constructed object after your own process restarts. `submit` returns after dispatch and does not wait for generation; call `status` and then `retrieve` separately. Create returns a local handle because ChatGPT assigns the actual conversation URL when its first prompt is submitted.

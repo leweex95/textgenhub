@@ -45,7 +45,7 @@ export class ResponseTimeoutError extends Error {
 export function classifyBrowserFailure(error) {
   switch(error?.name) {
     case 'ResponseTimeoutError': case 'TimeoutError': return 'timeout';
-    case 'LoginRequiredError': case 'SessionInvalidError': return 'request_rejected';
+    case 'LoginRequiredError': case 'SessionInvalidError': case 'ModelSelectionError': return 'request_rejected';
     case 'ScrapeError': return 'malformed_response';
     case 'ProtocolError': case 'TargetCloseError': case 'ConnectionClosedError': return 'transport';
     default: return 'unknown';

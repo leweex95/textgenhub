@@ -12,6 +12,15 @@ const { ChatGPT, DeepSeek, Perplexity, Grok } = require('textgenhub').webui;
 
 ```javascript
 const { ChatGPT } = require('textgenhub').webui;
+await new ChatGPT().chat('Explain recursion', {
+  model: 'GPT-6 Luna', effort: 'High', selectionFailure: 'error'
+});
+```
+
+`model` and `effort` use the labels displayed in the ChatGPT picker. Both are optional. `selectionFailure` defaults to `error`, which stops before submission if selection cannot be verified. Set it to `warn` to log a warning and continue with the current UI selection, which may have changed partially.
+
+```javascript
+const { ChatGPT } = require('textgenhub').webui;
 
 const chatgpt = new ChatGPT();
 chatgpt.chat("What day is it today?", { headless: true })
