@@ -15,7 +15,7 @@ class Page {
   async waitForSelector() {}
   async waitForFunction() {}
   async evaluate(fn) {
-    if (String(fn).includes('#prompt-textarea')) return this.composer || '';
+    if (fn.name === 'readComposerText' || String(fn).includes('#prompt-textarea')) return this.composer || '';
     const data = read();
     const id = this.address.split('/').at(-1);
     return { url: data.navigateTo || this.address, turns: data.chats[id] || [],
