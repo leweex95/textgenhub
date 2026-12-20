@@ -18,7 +18,7 @@ export function matchesObservedPrompt(request, text) {
   const hashes = [request.promptHash, request.renderedPromptHash].filter(Boolean);
   const normalized = String(text).replace(/\s+/g, ' ').trim();
   // Long user bubbles may include the UI's trailing Show more button.
-  const control = String.fromCharCode(32, 92, 32) + 'Show more';
+  const control = ' Show more';
   const withoutControl = normalized.endsWith(control)
     ? normalized.slice(0, -control.length) : normalized;
   const unlinked = withoutControl.replace(/\[(https:\/\/[^\s\]]+)\]\(\1\)/g, '$1');
