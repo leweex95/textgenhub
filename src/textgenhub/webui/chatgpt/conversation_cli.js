@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { composerSelectors, readComposerText } from './lib/composer.js';
 import { runBrowserOperation, safeOperationDiagnostic } from './lib/browser-operation.js';
 import { readConversationDom } from './lib/conversation-dom.js';
+import { stableSnapshot } from './lib/snapshot-stability.js';
 import { globalLogger } from './lib/logger.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
@@ -204,7 +205,7 @@ async function main() {
         if (command === 'submit') {
           const prompt = fs.readFileSync(0, 'utf8');
           if (!prompt.trim()) throw fail('failed', 'Prompt is required');
-          const before = await snapshot(page);
+          const before = await stableSnapshot(() => snapshot(page), { requireTurns: !!item.conversationId });
           if (before.problem) throw fail(before.problem, 'service_condition');
           if (before.generating) throw fail('submission_outcome_uncertain', 'previous_generation_active');
           if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));

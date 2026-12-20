@@ -1,0 +1,31 @@
+import { turnBaseline } from './request-lifecycle.js';
+
+// Navigation can expose transcript containers before their text is hydrated.
+// Wait for a complete, quiet transcript before recording the durable baseline.
+// The caller must still recheck the baseline immediately before submission.
+export async function stableSnapshot(read, {
+  requireTurns = true, quietMs = 1500, timeoutMs = 15000, intervalMs = 250,
+  now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+} = {}) {
+  const deadline = now() + timeoutMs;
+  let previous, unchangedSince;
+  do {
+    const snapshot = await read();
+    if (snapshot.problem || snapshot.generating) return snapshot;
+    const valid = Array.isArray(snapshot.turns) &&
+      (!requireTurns || snapshot.turns.length > 0) &&
+      snapshot.turns.every(t => ['user', 'assistant'].includes(t.role) &&
+        typeof t.text === 'string' && t.text.trim().length > 0);
+    const signature = valid ? JSON.stringify(turnBaseline(snapshot)) : undefined;
+    const time = now();
+    if (!valid || signature !== previous) {
+      previous = signature;
+      unchangedSince = time;
+    } else if (time - unchangedSince >= quietMs) {
+      return snapshot;
+    }
+    if (time >= deadline) break;
+    await sleep(Math.min(intervalMs, deadline - time));
+  } while (now() <= deadline);
+  throw Object.assign(new Error('transcript_not_stable'), { state: 'service_unavailable' });
+}
