@@ -94,7 +94,8 @@ export async function launchControlledChromium({
   userDataDir,
   debugPort = 9222,
   disableThrottlingFlags = true,
-  headless = false
+  headless = false,
+  initialUrl = CHATGPT_URL
 } = {}) {
   // Use persistent profile directory for session persistence
   const defaultUserDataDir = process.env.CHATGPT_PROFILE ||
@@ -197,8 +198,12 @@ export async function launchControlledChromium({
     }
 
     const pages = await browser.pages();
-    const page = await findChatGPTPage(pages) || pages.find(p => p.url() === 'about:blank' || p.url() === 'chrome://newtab/') || await browser.newPage();
-    if (!await findChatGPTPage([page])) await page.goto(CHATGPT_URL, { waitUntil: 'networkidle2' });
+    const page = initialUrl === CHATGPT_URL
+      ? await findChatGPTPage(pages) || pages.find(p => p.url() === 'about:blank' || p.url() === 'chrome://newtab/') || await browser.newPage()
+      : await browser.newPage();
+    if (initialUrl === CHATGPT_URL ? !await findChatGPTPage([page]) : true) {
+      await page.goto(initialUrl, { waitUntil: initialUrl === CHATGPT_URL ? 'networkidle2' : 'domcontentloaded' });
+    }
 
     // Position window at bottom after navigation
     try {

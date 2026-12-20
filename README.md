@@ -9,6 +9,7 @@ A text generation hub for connecting to various LLMs — web-based browsers, loc
 | Provider | Type | API Key | Node.js |
 |---|---|---|---|
 | [ChatGPT](docs/python.md#chatgpt) | Web UI (browser) | OpenAI account | Yes |
+| [Gemini](docs/python.md#gemini) | Web UI (browser) | Google sign-in recommended | Yes |
 | [DeepSeek](docs/python.md#web-ui-providers) | Web UI (browser) | DeepSeek account | Yes |
 | [Perplexity](docs/python.md#web-ui-providers) | Web UI (browser) | Perplexity account | Yes |
 | [Grok](docs/python.md#web-ui-providers) | Web UI (browser) | X/Twitter account | Yes |
@@ -49,6 +50,7 @@ Same CLI, different provider:
 poetry run textgenhub ollama --prompt "hi"                         # local model
 poetry run textgenhub deepseek-api --prompt "hi"                   # cloud API
 poetry run textgenhub chatgpt --prompt "hi"                        # browser automation
+poetry run textgenhub gemini --session 0 --prompt "hi"             # shared browser session
 ```
 
 ## Docs

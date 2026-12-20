@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.0 - 2026-12-20
+
+- Add persistent Gemini conversations with request reconciliation, recovery and duplicate submission protection.
+- Support scoped Gemini conversations and shared browser sessions.
+- Track and clean up obsolete Gemini tabs while preserving active requests and unrelated tabs.
+- Add Gemini qualification tooling and regression tests.
+
 ## 3.3.5 - 2026-12-20
 
 - Align persistent composer selection and verification with the current ChatGPT textbox and Send control.
@@ -31,7 +38,7 @@
 - Add ChatGPT model and Power selection with strict and warning modes.
 - Verify fresh chat navigation and preserve unsubmitted drafts.
 
-## 3.2.0 — 2026-12-18
+## 3.2.0 â€” 2026-12-18
 
 - Add persistent addressed ChatGPT conversations with durable request state and separate submission and retrieval.
 - Add reconciliation, bounded monitoring, browser profile verification and uncertain-submission protection.
@@ -39,24 +46,24 @@
 - Support the current ChatGPT transcript markup.
 - Windows T1 and T2 acceptance and a two-conversation live smoke test passed. Eight-hour qualification remains pending.
 
-## 3.1.1 — 2026-12-18
+## 3.1.1 â€” 2026-12-18
 
 - Fail explicitly when a scoped ChatGPT conversation cannot be restored, preventing silent conversation forks.
 
-## 3.1.0 — 2026-12-17
+## 3.1.0 â€” 2026-12-17
 
 - Add opt-in caller-owned ChatGPT conversation scopes through `TEXTGENHUB_CONVERSATION_SCOPE_FILE` and `delete_chat=False`.
 - Reuse the exact account session and conversation across related requests; isolate unrelated tasks and runs without changing default disposable behavior.
 - Verify fresh and resumed conversation identities, recover missing conversations before submission, and preserve the existing uncertain-attempt lock policy.
 - Add offline regression tests for scope isolation, navigation, and state validation.
 
-## 3.0.0 — 2026-12-16
+## 3.0.0 â€” 2026-12-16
 
 - **Breaking:** Default ChatGPT requests to disposable conversations across Python, CLI and Node.js; opt out with `delete_chat=False`, `--keep-chat` or `deleteChat: false` for persistent multi-turn chats.
 - Reuse the existing browser and empty chat page after deletion instead of reloading the homepage unnecessarily. Do not close unrelated open tabs.
 - Preserve uncertain attempts for reconciliation rather than deleting or resubmitting them blindly.
 
-## 2.1.0 — 2026-12-08
+## 2.1.0 â€” 2026-12-08
 
 - Add opt-in disposable ChatGPT conversations with automatic deletion after response extraction (`delete_chat=True`, `--delete-chat`, and Node.js `deleteChat: true`).
 - Add explicit deletion by conversation UUID through Python, CLI, and Node.js.

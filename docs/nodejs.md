@@ -27,6 +27,15 @@ chatgpt.chat("What day is it today?", { headless: true })
     .then(response => console.log(response));
 ```
 
+## Gemini
+
+```javascript
+const { Gemini } = require('textgenhub').webui;
+const response = await new Gemini({ session: 0, timeout: 120 }).chat('Explain recursion');
+```
+
+Gemini reuses the ChatGPT session registry and Chromium profiles. Sign in to Google in the selected profile if prompted. See [persistent Gemini conversations](gemini-conversations.md) for multi-turn use and recovery.
+
 ## DeepSeek
 
 ```javascript

@@ -44,9 +44,22 @@ class ChatGPT {
         ], { maxBuffer: 16 * 1024 * 1024 });
     }
 }
+class Gemini {
+    constructor(config = {}) { this.config = config; }
+    async chat(prompt, options = {}) {
+        if (typeof prompt !== 'string' || !prompt.trim()) throw new TypeError('prompt must be nonempty');
+        const config = { ...this.config, ...options };
+        return require('./src/textgenhub/webui/gemini/conversation.cjs').ask(prompt, config);
+    }
+    static recoverScope() {
+        return require('./src/textgenhub/webui/gemini/conversation.cjs').recoverScope();
+    }
+}
 module.exports = {
     webui: {
         ChatGPT,
+        Gemini,
+        GeminiConversation: require('./src/textgenhub/webui/gemini/conversation.cjs').Conversation,
         DeepSeek: require('./src/textgenhub/webui/deepseek/deepseek.js').default,
         Perplexity: require('./src/textgenhub/webui/perplexity/perplexity.js').default,
         Grok: require('./src/textgenhub/webui/grok/grok.js').default

@@ -11,11 +11,20 @@ poetry run textgenhub <provider> [options]
 | Provider | Command | Requires |
 |---|---|---|
 | ChatGPT | `textgenhub chatgpt` | Node.js + Chrome |
+| Gemini | `textgenhub gemini` | Node.js + Chrome; Google sign-in recommended |
 | DeepSeek (browser) | `textgenhub deepseek` | Node.js + Chrome |
 | Perplexity | `textgenhub perplexity` | Node.js + Chrome |
 | Grok | `textgenhub grok` | Node.js + Chrome |
 | Ollama | `textgenhub ollama` | Ollama running |
 | DeepSeek API | `textgenhub deepseek-api` | API key |
+
+### Gemini
+
+```powershell
+poetry run textgenhub gemini --session 0 --prompt "Explain recursion" --output-format raw
+```
+
+Gemini uses the existing ChatGPT browser session profiles. Sign in to Google in the selected profile if needed. The default session is the last active one. `--timeout` sets the response wait in seconds.
 
 ## Persistent ChatGPT conversations
 
