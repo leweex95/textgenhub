@@ -17,8 +17,12 @@ export const digest = text => createHash('sha256').update(String(text).replace(/
 export function matchesObservedPrompt(request, text) {
   const hashes = [request.promptHash, request.renderedPromptHash].filter(Boolean);
   const normalized = String(text).replace(/\s+/g, ' ').trim();
-  const unlinked = normalized.replace(/\[(https:\/\/[^\s\]]+)\]\(\1\)/g, '$1');
-  return [normalized, unlinked].some(value => hashes.includes(digest(value)) ||
+  // Long user bubbles may include the UI's trailing Show more button.
+  const control = String.fromCharCode(32, 92, 32) + 'Show more';
+  const withoutControl = normalized.endsWith(control)
+    ? normalized.slice(0, -control.length) : normalized;
+  const unlinked = withoutControl.replace(/\[(https:\/\/[^\s\]]+)\]\(\1\)/g, '$1');
+  return [normalized, withoutControl, unlinked].some(value => hashes.includes(digest(value)) ||
     (value.endsWith(String.fromCharCode(32, 92)) && hashes.includes(digest(value.slice(0, -2)))));
 }
 export function transition(request, state, now = Date.now()) {

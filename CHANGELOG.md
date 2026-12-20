@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.2 - 2026-12-20
+
+- Verify long persistent prompts when the transcript includes the trailing
+  Show more control, using the original prompt digest.
+
 ## 3.3.1 - 2026-12-20
 
 - Verify persistent prompts against narrowly normalized rendered turns.
