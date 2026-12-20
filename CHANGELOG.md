@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.3 - 2026-12-20
+
+- Accept the plain Show more control variant when verifying a saved prompt.
+
 ## 3.3.2 - 2026-12-20
 
 - Verify long persistent prompts when the transcript includes the trailing
