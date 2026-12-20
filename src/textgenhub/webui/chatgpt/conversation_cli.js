@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { readConversationDom, hasExactUserTurn } from './lib/conversation-dom.js';
+import { readConversationDom } from './lib/conversation-dom.js';
 import { globalLogger } from './lib/logger.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
@@ -222,7 +222,6 @@ async function main() {
           if (!item.conversationId) {
             await page.waitForFunction(() => /^https:\/\/(chatgpt\.com|chat\.openai\.com)\/c\/[a-f0-9-]+/i.test(location.href),
               { timeout: 30000 });
-            await page.waitForFunction(hasExactUserTurn, { timeout: 15000 }, prompt.replace(/\s+/g, ' ').trim());
           }
           const afterId = conversationIdFrom(page.url());
           if (!afterId || (item.conversationId && afterId !== item.conversationId))
@@ -230,6 +229,20 @@ async function main() {
           item.conversationId = afterId;
           item.conversationUrl = 'https://chatgpt.com/c/' + afterId;
           req.conversationId = afterId;
+          // Persist the remote identity before checking the rendered turn so
+          // reconciliation can recover a lost acknowledgement after a restart.
+          await save();
+          const deadline = Date.now() + 15000;
+          let verified = false;
+          do {
+            const observation = inspectTurns(req, await snapshot(page));
+            if (['generating', 'completed'].includes(observation.state)) {
+              verified = true;
+              break;
+            }
+            await sleep(500);
+          } while (Date.now() < deadline);
+          if (!verified) throw fail('submission_outcome_uncertain', 'turn_not_verified');
           transition(req, 'submitted');
           await save();
           diagnostic('submitted', { handle: item.handle, requestId: id });
