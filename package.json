@@ -1,6 +1,6 @@
 {
     "name": "textgenhub",
-    "version": "3.3.3",
+    "version": "3.3.4",
     "description": "Text generation hub supporting multiple LLM providers",
     "main": "index.js",
     "scripts": {

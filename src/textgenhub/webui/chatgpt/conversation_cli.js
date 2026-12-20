@@ -8,7 +8,7 @@ import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit, scrapeResponse } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity } from './lib/conversation-store.js';
-import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState } from './lib/request-lifecycle.js';
+import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, matchesObservedPrompt } from './lib/request-lifecycle.js';
 
 // The persistent interface emits its own content-free diagnostics.
 globalLogger.log = () => {};
@@ -218,7 +218,12 @@ async function main() {
             const current = await snapshot(page);
             if (current.generating || current.problem || JSON.stringify(turnBaseline(current)) !== JSON.stringify(req.baseline))
               throw new Error('Conversation changed before submission');
-          });
+            const composer = await page.evaluate(() => {
+              const el = document.querySelector('[contenteditable="true"]#prompt-textarea, [contenteditable="true"][data-testid="composerInput"], textarea');
+              return el?.innerText || el?.value || '';
+            });
+            if (!matchesObservedPrompt(req, composer)) throw new Error('Composer prompt mismatch');
+          }, 'button');
           if (!item.conversationId) {
             await page.waitForFunction(() => /^https:\/\/(chatgpt\.com|chat\.openai\.com)\/c\/[a-f0-9-]+/i.test(location.href),
               { timeout: 30000 });
