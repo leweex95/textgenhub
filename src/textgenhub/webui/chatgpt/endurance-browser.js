@@ -5,7 +5,7 @@ import { acquireQualificationLock } from './lib/qualification-browser-lock.js';
 
 // Qualification only. The caller must confirm that this is a dedicated profile.
 async function closeDedicatedBrowser() {
-  const file = process.platform === 'win32'
+  const file = process.env.TEXTGENHUB_SESSIONS_FILE ? path.resolve(process.env.TEXTGENHUB_SESSIONS_FILE) : process.platform === 'win32'
     ? path.join(process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE, 'AppData', 'Local'), 'textgenhub', 'sessions.json')
     : path.join(process.env.HOME || '/tmp', '.local/share/textgenhub/sessions.json');
   const index = Number(process.argv[2]);
@@ -13,7 +13,7 @@ async function closeDedicatedBrowser() {
   if (!session?.userDataDir) throw new Error('Configured profile required');
   const port = session.debugPort || 9222;
   const registry = process.env.TEXTGENHUB_CONVERSATIONS || path.join(path.dirname(file), 'conversations.json');
-  const lock = await acquireQualificationLock(file + '.' + port + '.lock', registry);
+  const lock = await acquireQualificationLock(file + '.' + port + '.lock', registry, { sessionFile: file });
   let browser, diagnostic;
   try {
     browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:' + port });

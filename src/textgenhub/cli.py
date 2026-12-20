@@ -370,6 +370,12 @@ def main():
     deletion_group.add_argument("--delete-chat", action="store_true", default=None, help="Use and delete a fresh disposable conversation (default)")
     deletion_group.add_argument("--keep-chat", dest="delete_chat", action="store_false", help="Keep and resume a persistent conversation")
     chatgpt_parser.set_defaults(delete_chat=None)
+
+    gemini_parser = subparsers.add_parser("gemini", help="Gemini via a shared browser session")
+    gemini_parser.add_argument("--prompt", required=True, help="Message to send")
+    gemini_parser.add_argument("--session", type=int, help="Existing browser session index")
+    gemini_parser.add_argument("--timeout", type=int, default=120, help="Response timeout in seconds")
+    gemini_parser.add_argument("--output-format", choices=["json", "raw"], default="json")
     deletion_group.add_argument("--delete-conversation", metavar="ID", help="Delete an explicit conversation ID without a prompt")
 
     # DeepSeek subcommand
@@ -501,7 +507,17 @@ def main():
                     print(json.dumps({"handle": client.handle, "disconnected": True}))
             sys.exit(0)
 
-        if args.provider == "chatgpt":
+        if args.provider == "gemini":
+            from textgenhub.webui.gemini import ask as gemini_ask
+
+            response_text = gemini_ask(args.prompt, session=args.session, timeout=args.timeout)
+            if args.output_format == "raw":
+                print(response_text)
+            else:
+                print(json.dumps({"provider": "gemini", "method": "browser", "timestamp": timestamp,
+                                  "prompt": args.prompt, "response": response_text}, ensure_ascii=False, indent=2))
+
+        elif args.provider == "chatgpt":
             if args.delete_chat and not args.prompt:
                 chatgpt_parser.error("--delete-chat requires --prompt")
             if args.delete_conversation is not None and args.prompt is not None:

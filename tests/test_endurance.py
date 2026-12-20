@@ -8,6 +8,17 @@ import pytest
 from textgenhub import endurance as e
 
 
+def test_provider_selection_keeps_default_and_gemini_distinct():
+    from textgenhub.webui import chatgpt, gemini
+
+    try:
+        e.select_provider("gemini")
+        assert e.Conversation is gemini.Conversation
+        assert e.ConversationError is gemini.ConversationError
+        e.select_provider("chatgpt")
+        assert e.Conversation is chatgpt.Conversation
+    finally:
+        e.select_provider("chatgpt")
 def test_tested_commit_uses_repository_relative_pathspec(monkeypatch):
     root = Path(e.__file__).resolve().parents[2]
 

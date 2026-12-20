@@ -5,7 +5,7 @@ describe('release package', function () {
     it('loads all public Node exports', function () {
         const exports = require('..');
         assert.deepEqual(Object.keys(exports).sort(), ['core', 'webui']);
-        for (const name of ['ChatGPT', 'DeepSeek', 'Perplexity', 'Grok']) {
+        for (const name of ['ChatGPT', 'Gemini', 'DeepSeek', 'Perplexity', 'Grok']) {
             assert.equal(typeof exports.webui[name], 'function', name);
             assert.equal(typeof new exports.webui[name]().chat, 'function', name);
             assert.equal(exports[name], undefined, name);
@@ -23,6 +23,9 @@ describe('release package', function () {
         const files = new Set(pack.files.map(file => file.path));
         assert(![...files].some(name => name.includes('/node_modules/')), 'nested dependencies must not be packed');
         for (const name of ['index.js', 'src/textgenhub/package.json', 'src/textgenhub/core/browser-manager.cjs',
+            'src/textgenhub/webui/gemini/conversation_cli.js', 'src/textgenhub/webui/gemini/conversation.cjs',
+            'src/textgenhub/webui/gemini/conversation-dom.js', 'src/textgenhub/webui/gemini/sessions.js',
+            'src/textgenhub/webui/chatgpt/lib/provider-lock-owners.js',
             'src/textgenhub/webui/chatgpt/conversation_cli.js', 'src/textgenhub/webui/chatgpt/endurance-browser.js',
             'src/textgenhub/webui/chatgpt/lib/conversation-dom.js', 'src/textgenhub/webui/chatgpt/lib/conversation-health.js', 'src/textgenhub/webui/chatgpt/chatgpt_cli.js', 'src/textgenhub/webui/chatgpt/lib/index.js', 'src/textgenhub/webui/chatgpt/lib/conversation-scope.js',
             'src/textgenhub/webui/deepseek/deepseek.js', 'src/textgenhub/webui/grok/grok.js',

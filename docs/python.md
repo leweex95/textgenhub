@@ -53,6 +53,19 @@ conversation.disconnect()  # leaves the ChatGPT conversation intact
 
 Request IDs must be unique within a conversation. An interrupted or uncertain submission is never replayed automatically. Only one operation may use a configured browser session at a time.
 
+## Gemini
+
+Gemini uses the same Chromium profiles and session indexes as ChatGPT. Sign in to Google in the selected profile once if Gemini requests it. Gemini history follows the account's settings. See [persistent Gemini conversations](gemini-conversations.md) for request recovery and multi-turn use.
+
+```python
+from textgenhub.webui import gemini, Gemini
+
+response = gemini.ask("Explain recursion", session=0, timeout=120)
+response = Gemini(session=0).chat("Explain recursion")
+```
+
+Omit `session` to use the last active session. Only one TextGenHub request can use a profile at a time. An uncertain submission is never retried automatically.
+
 ## Web UI Providers
 
 Supports: `chatgpt`, `deepseek`, `perplexity`, `grok`

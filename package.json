@@ -1,6 +1,6 @@
 {
     "name": "textgenhub",
-    "version": "3.3.10",
+    "version": "3.4.1",
     "description": "Text generation hub supporting multiple LLM providers",
     "main": "index.js",
     "scripts": {
@@ -27,8 +27,7 @@
         "index.js",
         "src/textgenhub/package.json",
         "src/textgenhub/**/*.js",
-        "src/textgenhub/**/*.cjs",
-        "!src/textgenhub/node_modules/**"
+        "src/textgenhub/**/*.cjs"
     ],
     "devDependencies": {
         "mocha": "^12.0.3"

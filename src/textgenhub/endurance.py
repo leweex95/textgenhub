@@ -11,6 +11,17 @@ import time
 import uuid
 
 from .webui.chatgpt import Conversation, ConversationError
+from .webui import gemini
+
+PROVIDER = "chatgpt"
+
+
+def select_provider(provider):
+    global Conversation, ConversationError, PROVIDER
+    from .webui import chatgpt
+    module = {"chatgpt": chatgpt, "gemini": gemini}[provider]
+    Conversation, ConversationError = module.Conversation, module.ConversationError
+    PROVIDER = provider
 
 MIN_INTERVAL = 300
 
@@ -122,7 +133,7 @@ async def submit(handle, request, prompt, interrupt):
     if not interrupt:
         return await asyncio.to_thread(Conversation(handle).submit, prompt, request)
     child = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "textgenhub.endurance", "_worker", handle, request,
+        sys.executable, "-m", "textgenhub.endurance", "_worker", PROVIDER, handle, request,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:
         child.stdin.write(prompt.encode())
@@ -369,12 +380,14 @@ def close_browser(session):
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "_worker":
-        asyncio.run(worker(sys.argv[2], sys.argv[3], sys.stdin.read()))
+        select_provider(sys.argv[2])
+        asyncio.run(worker(sys.argv[3], sys.argv[4], sys.stdin.read()))
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--url", action="append", default=[])
     parser.add_argument("--session", type=int, default=0)
+    parser.add_argument("--provider", choices=("chatgpt", "gemini"), default="chatgpt")
     parser.add_argument("--duration", type=int, default=28800)
     parser.add_argument("--interval", type=int, default=900)
     parser.add_argument("--resume", action="store_true")
@@ -386,6 +399,7 @@ def main():
     parser.add_argument("--managed-profile-authorized", action="store_true",
                         help="Operator authorizes closing all tabs and restarting the verified profile")
     args = parser.parse_args()
+    select_provider(args.provider)
     if args.automatic_resume and not args.resume:
         parser.error("--automatic-resume requires --resume")
     if args.supervise:
@@ -401,6 +415,8 @@ def main():
             data = json.loads(path.read_text(encoding="utf-8"))
             if data.get("schema") != 1:
                 parser.error("unsupported checkpoint schema")
+            if data.get("provider", "chatgpt") != args.provider:
+                parser.error("resume requires the original provider")
             if not data.get("testedCommit") or data["testedCommit"] != tested_commit():
                 parser.error("resume requires the same clean tracked source commit")
             if data.get("verdict") != "pass":
@@ -417,7 +433,7 @@ def main():
             identities = [entries.get(client.handle) for client in clients]
             if None in identities or len(set(identities)) != len(clients):
                 parser.error("conversation URLs must address distinct existing conversations")
-            data = dict(schema=1, testedCommit=commit, started=time.time(), duration=args.duration, interval=args.interval,
+            data = dict(schema=1, provider=args.provider, testedCommit=commit, started=time.time(), duration=args.duration, interval=args.interval,
                         session=args.session, metrics=metrics(), coverageGaps=[], faultTypes=[],
                         conversations=[dict(handle=c.handle, id=identity, requests=[])
                                        for c, identity in zip(clients, identities)])
@@ -433,7 +449,7 @@ def main():
                 if r.get("completed") and r["phase"] != "verified")
             data["verdict"] = verdict(data, data["updated"])
             save(path, data)
-            report = {"schema": 1, "verdict": data["verdict"], "started": data["started"],
+            report = {"schema": 1, "provider": data.get("provider", "chatgpt"), "verdict": data["verdict"], "started": data["started"],
                       "updated": data["updated"], "duration": data["duration"], "interval": data["interval"],
                       "testedCommit": data.get("testedCommit"),
                       "elapsedSeconds": max(0, data["updated"] - data["started"]),

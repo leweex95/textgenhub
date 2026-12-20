@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "textgenhub"
-version = "3.3.10"
+version = "3.4.1"
 description = "My personal LLM hub to connect to web-based LLMs"
 readme = "README.md"
 authors = ["Levente Csibi <csibi.levente14@gmail.com>"]
@@ -17,15 +17,13 @@ packages = [{include = "textgenhub", from = "src"}]
 include = [
     "package.json",
     "package-lock.json",
-    "src/textgenhub/core/*.js",
-    "src/textgenhub/core/*.cjs",
-    "src/textgenhub/webui/**/*.js",
+    "src/textgenhub/**/*.js",
+    "src/textgenhub/**/*.cjs",
     "src/textgenhub/package.json",
     "src/textgenhub/package-lock.json"
 ]
 
 exclude = [
-    "**/node_modules/**",
     "**/__pycache__",
     "**/*.pyc",
     "**/temp",
