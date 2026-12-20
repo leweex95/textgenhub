@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { digest, historyEvidence, historyBaseline, anchoredSnapshot, baselineForRequest, inspectTurns } from '../src/textgenhub/webui/chatgpt/lib/request-lifecycle.js';
+import { digest, historyEvidence, historyBaseline, anchoredSnapshot, baselineForRequest, baselineEnd, inspectTurns } from '../src/textgenhub/webui/chatgpt/lib/request-lifecycle.js';
 
 describe('journaled transcript identity', () => {
   const prompt = 'Read https://example.com/a';
@@ -54,6 +54,19 @@ describe('journaled transcript identity', () => {
     assert.equal(anchoredSnapshot({ turns: [...original.turns, ...original.turns] }, evidence), null);
     current.turns[1].text = 'Changed answer';
     assert.equal(inspectTurns(request, current).reason, 'history_changed');
+  });
+  it('tolerates historical progress containers hydrating after the baseline', () => {
+    const journal = historyEvidence([completed]);
+    const initial = anchoredSnapshot(original, journal);
+    const request = { anchoredHistory: true, baselineEvidence: journal,
+      baseline: historyBaseline(initial, journal), promptHash: digest('new request') };
+    const hydrated = { turns: [original.turns[0],
+      { role: 'assistant', text: '', intermediate: true, identity: 'progress' }, original.turns[1]] };
+    assert.deepEqual(baselineForRequest(request, hydrated), request.baseline);
+    assert.equal(baselineEnd(request, hydrated.turns), 3);
+    hydrated.turns.push({ role: 'user', text: 'new request' },
+      { role: 'assistant', text: 'new answer', finished: true });
+    assert.equal(inspectTurns(request, hydrated, 1000, 0).state, 'completed');
   });
   it('anchors through agent progress and code-editor hydration while protecting prose and footer', () => {
     const footer = '```orchestrator-response-v1\n{"state":"ready"}\n```';

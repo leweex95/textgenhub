@@ -51,7 +51,8 @@ export function historyEvidence(requests) {
       responseHash: digest(r.response), proseHash: historicalProseHash(r.response) }));
 }
 export function historyBaseline(snapshot, evidence) {
-  return snapshot.turns.map(t => {
+  // Agent progress containers may hydrate after their terminal answer.
+  return snapshot.turns.filter(t => t.intermediate !== true).map(t => {
     if (t.role === 'user') {
       const match = evidence.find(e => matchesObservedPrompt(e, t.text));
       if (match) return digest('journal-user:' + match.promptHash);
@@ -175,7 +176,13 @@ export function baselineEnd(request, turns) {
   const base = request.baseline;
   if (!Array.isArray(base) || !Array.isArray(turns)) return -1;
   if (!base.length) return 0;
-  if (turns.length >= base.length && base.every((hash, i) => fingerprintMatches(hash, turns[i], request.baselineEvidence))) return base.length;
+  let index = 0, matchedPrefix = true;
+  for (const hash of base) {
+    while (turns[index]?.intermediate === true) index++;
+    if (!fingerprintMatches(hash, turns[index], request.baselineEvidence)) { matchedPrefix = false; break; }
+    index++;
+  }
+  if (matchedPrefix) return index;
   const candidates = [];
   for (let end = 2; end <= turns.length; end++) {
     if (turns[end - 2].role !== 'user' || turns[end - 1].role !== 'assistant') continue;
