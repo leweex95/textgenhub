@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.4.1 - 2026-12-20
+## 3.4.2 - 2026-12-20
 
 - Add persistent addressed ChatGPT conversations, durable recovery and multi-conversation monitoring.
 - Preserve verified transcript identity and Markdown responses across browser restarts.
