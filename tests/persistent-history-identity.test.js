@@ -55,4 +55,19 @@ describe('journaled transcript identity', () => {
     current.turns[1].text = 'Changed answer';
     assert.equal(inspectTurns(request, current).reason, 'history_changed');
   });
+  it('anchors through agent progress and code-editor hydration while protecting prose and footer', () => {
+    const footer = '```orchestrator-response-v1\n{"state":"ready"}\n```';
+    const prose = 'Verified scheduler analysis with a detailed explanation of recovery. '.repeat(5);
+    const saved = prose + '\n```python\nprint(1)\n```\n' + footer;
+    const renderedCode = saved.replace('print(1)', 'print(2)');
+    const journal = historyEvidence([{ state: 'completed', promptHash: digest('request'), response: saved }]);
+    const current = { turns: [{ role: 'user', text: 'request' },
+      { role: 'assistant', text: '', intermediate: true },
+      { role: 'assistant', text: renderedCode, finished: true }] };
+    assert.ok(anchoredSnapshot(current, journal));
+    current.turns[2].text = renderedCode.replace('ready', 'changed');
+    assert.equal(anchoredSnapshot(current, journal), null);
+    current.turns[2].text = renderedCode.replace('Verified scheduler', 'Changed scheduler');
+    assert.equal(anchoredSnapshot(current, journal), null);
+  });
 });

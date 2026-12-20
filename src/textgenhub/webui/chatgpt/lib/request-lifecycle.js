@@ -27,33 +27,50 @@ export function matchesObservedPrompt(request, text) {
     (value.endsWith(String.fromCharCode(32, 92)) && hashes.includes(digest(value.slice(0, -2)))));
 }
 // Only journaled completed turns may use rendering-tolerant identities.
+// Historical code editors can hydrate differently after navigation. A secondary
+// fingerprint preserves all prose and protocol JSON, masking only complete
+// non-protocol code blocks. It is used solely to identify a prior journaled turn.
+function historicalProseHash(text) {
+  let blocks = 0;
+  const prose = String(text).replace(/^(```+|~~~+)([^\n]*)\n([\s\S]*?)^\1[ \t]*$/gm, (all, fence, language) => {
+    if (language.trim() === 'orchestrator-response-v1') return all;
+    blocks++;
+    return fence + language + '\n[historical code block]\n' + fence;
+  });
+  return blocks && prose.length >= 200 ? digest(prose) : null;
+}
+function matchingHistoricalAnswer(turn, evidence) {
+  if (turn?.role !== 'assistant' || turn.intermediate) return null;
+  const exact = digest(turn.text);
+  const prose = turn.finished === true ? historicalProseHash(turn.text) : null;
+  return evidence.find(e => e.responseHash === exact || (prose && e.proseHash === prose)) || null;
+}
 export function historyEvidence(requests) {
   return requests.filter(r => r.state === 'completed' && r.promptHash && typeof r.response === 'string')
     .map(r => ({ promptHash: r.promptHash, renderedPromptHash: r.renderedPromptHash,
-      responseHash: digest(r.response) }));
+      responseHash: digest(r.response), proseHash: historicalProseHash(r.response) }));
 }
 export function historyBaseline(snapshot, evidence) {
   return snapshot.turns.map(t => {
     if (t.role === 'user') {
       const match = evidence.find(e => matchesObservedPrompt(e, t.text));
       if (match) return digest('journal-user:' + match.promptHash);
-    } else if (t.role === 'assistant') {
-      const hash = digest(t.text);
-      if (evidence.some(e => e.responseHash === hash)) return digest('journal-assistant:' + hash);
+    } else {
+      const match = matchingHistoricalAnswer(t, evidence);
+      if (match) return digest('journal-assistant:' + match.responseHash);
     }
     return turnFingerprint(t);
   });
 }
-// ChatGPT may virtualize older transcript containers on navigation. Anchor to
-// the latest completed journal pair and require it to occur exactly once.
 export function anchoredSnapshot(snapshot, evidence) {
   if (!evidence.length) return snapshot;
-  const anchor = evidence.at(-1);
-  const indices = [];
+  const anchor = evidence.at(-1), indices = [];
   for (let i = 0; i + 1 < snapshot.turns.length; i++) {
-    const user = snapshot.turns[i], assistant = snapshot.turns[i + 1];
-    if (user.role === 'user' && matchesObservedPrompt(anchor, user.text) &&
-        assistant.role === 'assistant' && digest(assistant.text) === anchor.responseHash) indices.push(i);
+    const user = snapshot.turns[i];
+    if (user.role !== 'user' || !matchesObservedPrompt(anchor, user.text)) continue;
+    let j = i + 1;
+    while (snapshot.turns[j]?.role === 'assistant' && snapshot.turns[j].intermediate) j++;
+    if (matchingHistoricalAnswer(snapshot.turns[j], [anchor])) indices.push(i);
   }
   if (indices.length !== 1) return null;
   return { ...snapshot, turns: snapshot.turns.slice(indices[0]) };
