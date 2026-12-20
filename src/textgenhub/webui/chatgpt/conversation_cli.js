@@ -108,16 +108,16 @@ async function openPage(browser, item, fresh, reloadForSubmission = false) {
   const page = await managedPage(browser, item.conversationId, conversationIdFrom);
   if (item.conversationId) {
     if (requiresConversationNavigation(conversationIdFrom(page.url()), item.conversationId, reloadForSubmission)) {
-      const response = await page.goto('https://chatgpt.com/c/' + item.conversationId, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      const response = await page.goto('https://chatgpt.com/c/' + item.conversationId, { waitUntil: 'domcontentloaded', timeout: 60000 });
       if (response?.status() >= 500) throw fail('service_unavailable', 'service_error');
       if (response?.status() === 404 || response?.status() === 410) throw fail('conversation_unavailable', 'conversation_not_found');
     }
     await ensureLoggedIn(page);
     if (conversationIdFrom(page.url()) !== item.conversationId) throw fail('conversation_unavailable', 'identity_mismatch');
-    await page.waitForSelector('main [data-message-author-role], main [data-conversation-role]', { timeout: 15000 });
+    await page.waitForSelector('main [data-message-author-role], main [data-conversation-role]', { timeout: 60000 });
   } else {
     if (!fresh) throw fail('submission_outcome_uncertain', 'conversation_identity_unknown');
-    await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await ensureLoggedIn(page);
     if (page.url() !== 'https://chatgpt.com/') throw fail('conversation_unavailable', 'fresh_page_unverified');
   }
