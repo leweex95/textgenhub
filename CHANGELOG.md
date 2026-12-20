@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.2 - 2026-12-20
+
+- Add persistent addressed ChatGPT conversations, durable recovery and multi-conversation monitoring.
+- Preserve verified transcript identity and Markdown responses across browser restarts.
+- Serialize controlled browser interruptions and provide a resumable endurance qualification harness.
+
 ## 3.4.0 - 2026-12-20
 
 - Add persistent Gemini conversations with request reconciliation, recovery and duplicate submission protection.

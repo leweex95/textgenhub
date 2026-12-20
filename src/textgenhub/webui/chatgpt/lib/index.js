@@ -1,4 +1,4 @@
-import { composerSelectors } from './composer.js';
+import { composerSelectors, replaceComposerText } from './composer.js';
 import { runBrowserOperation } from './browser-operation.js';
 import puppeteer from 'puppeteer';
 import { NoPageError, LoginRequiredError, SessionInvalidError, ScrapeError, SubmissionUncertainError, ResponseTimeoutError } from './errors.js';
@@ -394,7 +394,7 @@ async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed, before
   const hasTextareaContent = preExisting.textareaContent && preExisting.textareaContent.trim().length > 0;
   const hasDivContent = preExisting.divContent && preExisting.divContent.trim().length > 0;
 
-  if (hasTextareaContent || hasDivContent) {
+  if (submitMode !== 'button' && (hasTextareaContent || hasDivContent)) {
     if (hasDivContent) {
       console.warn('[WARNING] There was an unsubmitted query in the textbox. Clearing it before typing new prompt.');
     } else if (debug) {
@@ -433,9 +433,7 @@ async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed, before
 
   if (submitMode === 'button') {
     // Use browser input so the editor's state receives the same events as real typing.
-    await page.keyboard.down('Control');
-    try { await page.keyboard.press('A'); } finally { await page.keyboard.up('Control'); }
-    await page.keyboard.sendCharacter(prompt);
+    await replaceComposerText(page, activeComposerSelector, prompt);
   } else {
     await typeWithDelay(page, prompt, activeComposerSelector, typingSpeed);
   }

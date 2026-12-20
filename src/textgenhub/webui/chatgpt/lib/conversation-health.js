@@ -21,6 +21,7 @@ export function registrySummary(registry, health = false) {
       requestId, state: req.state || ({ complete: 'completed', uncertain: 'submission_outcome_uncertain' }[req.status] || req.status),
       observation: states.has(req.lastObservation?.state) ? req.lastObservation.state : undefined,
       submissionCount: (req.history || []).filter(event => event.state === 'submitted').length,
+      observedUserTurnCount: req.observedUserTurnCount || 0,
       updatedAt: req.updatedAt || null
     }));
     return { handle: item.handle, conversationId: item.conversationId, session: item.session,
@@ -33,6 +34,7 @@ export function registrySummary(registry, health = false) {
     counts[state] = (counts[state] || 0) + 1;
   }
   return { conversations: conversations.length,
+    restrictedAccounts: Object.keys(registry.accountRestrictions || {}).length,
     connected: conversations.filter(c => c.connected).length, requestStates: counts,
     outstanding: conversations.reduce((n, c) => n + c.requests.filter(r => !['completed', 'failed'].includes(r.state)).length, 0) };
 }

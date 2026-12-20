@@ -36,3 +36,7 @@ export function assertIdentity(item, actualId) {
   if (item.conversationId && actualId !== item.conversationId) throw new Error('Active conversation identity does not match the addressed conversation');
   return true;
 }
+
+export function snapshotMatchesIdentity(item, url) {
+  return item.conversationId ? conversationIdFrom(url) === item.conversationId : url === 'https://chatgpt.com/';
+}

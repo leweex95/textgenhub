@@ -124,7 +124,13 @@ def verdict(data, now):
 
 async def worker(handle, request, prompt):
     # The parent can terminate this caller after the provider acknowledges submission.
-    result = await asyncio.to_thread(Conversation(handle).submit, prompt, request)
+    try:
+        result = await asyncio.to_thread(Conversation(handle).submit, prompt, request)
+    except ConversationError as exc:
+        # The parent must reconcile before retrying even a pre-submission error.
+        print(json.dumps({"workerError": exc.state, "operation": getattr(exc, "operation", "unknown"),
+                          "kind": getattr(exc, "error_kind", "Error")}), flush=True)
+        return
     print(json.dumps(result), flush=True)
     await asyncio.sleep(86400)
 
@@ -141,8 +147,14 @@ async def submit(handle, request, prompt, interrupt):
         child.stdin.close()
         line = await asyncio.wait_for(child.stdout.readline(), 180)
         if not line:
-            raise RuntimeError("Submission acknowledgement unavailable")
-        return json.loads(line)
+            raise ConversationError("service_unavailable", "Submission acknowledgement unavailable")
+        result = json.loads(line)
+        if "workerError" in result:
+            error = ConversationError(result["workerError"], "Worker submission interrupted")
+            error.operation = result.get("operation", "unknown")
+            error.error_kind = result.get("kind", "Error")
+            raise error
+        return result
     finally:
         if child.returncode is None:
             child.kill()
@@ -161,13 +173,22 @@ async def run(path, data, browser_interrupt=False):
         # This cannot detect a chat created and closed between observations.
         try:
             for attempt in range(5):
-                results = await asyncio.gather(*(asyncio.to_thread(Conversation(c["handle"]).verify, include_visible=True)
-                                                 for c in data["conversations"]), return_exceptions=True)
+                # Shared browser profiles own one tab. Serialize navigation while
+                # inspecting scope; response monitoring remains independent.
+                results = []
+                for c in data["conversations"]:
+                    try:
+                        results.append(await asyncio.to_thread(Conversation(c["handle"]).verify, include_visible=True))
+                    except Exception as exc:
+                        results.append(exc)
                 errors = [r for r in results if isinstance(r, BaseException)]
                 if not errors:
                     break
                 states = [getattr(e, "state", "operation_failed") for e in errors]
-                data["lastScopeErrors"] = states
+                data["lastScopeErrors"] = [
+                    {"state": state, "operation": getattr(error, "operation", "unknown"),
+                     "kind": getattr(error, "error_kind", "Error")}
+                    for state, error in zip(states, errors)]
                 if any(not isinstance(e, ConversationError) or e.state not in (
                         "service_unavailable", "conversation_unavailable") for e in errors):
                     raise RuntimeError("scope_unavailable")
@@ -307,7 +328,10 @@ async def run(path, data, browser_interrupt=False):
                         reply = await submit(c["handle"], r["id"], prompt, r["interrupted"])
                         break
                     except ConversationError as exc:
-                        if (r["interrupted"] or attempt == 2 or exc.state not in
+                        r["lastSubmitError"] = {"state": exc.state, "operation": getattr(exc, "operation", "unknown"),
+                                                "kind": getattr(exc, "error_kind", "Error")}
+                        persist()
+                        if (attempt == 2 or exc.state not in
                                 ("service_unavailable", "submission_outcome_uncertain")):
                             raise
                         confirmed = await asyncio.to_thread(Conversation(c["handle"]).confirm_unsubmitted, prompt, r["id"])
@@ -350,7 +374,9 @@ async def run(path, data, browser_interrupt=False):
                 persist()
                 return False
 
-        sent = await asyncio.gather(*(send(c, r) for c, r in batch))
+        # Submissions share the managed browser profile and its single tab.
+        # Keep the durable intents independent while serializing browser input.
+        sent = [await send(c, r) for c, r in batch]
         if not all(sent):
             return
         if first and browser_interrupt:

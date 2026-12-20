@@ -38,6 +38,15 @@ describe('Persistent conversation metadata', function () {
     item.requests.one.status = 'complete';
     assert.equal(conversationStore.beginRequest(item, 'two', 1).status, 'uncertain');
   });
+  it('rejects a transcript captured after navigation to a different conversation', function () {
+    const id = '01234567-89ab-cdef-0123-456789abcdef';
+    const item = { conversationId: id };
+    assert.equal(conversationStore.snapshotMatchesIdentity(item, 'https://chatgpt.com/c/' + id), true);
+    assert.equal(conversationStore.snapshotMatchesIdentity(item, 'https://chatgpt.com/c/11234567-89ab-cdef-0123-456789abcdef'), false);
+    assert.equal(conversationStore.snapshotMatchesIdentity(item, null), false);
+    assert.equal(conversationStore.snapshotMatchesIdentity({}, 'https://chatgpt.com/'), true);
+    assert.equal(conversationStore.snapshotMatchesIdentity({}, 'https://example.com/'), false);
+  });
   it('uses the established browser lock for concurrency protection', function () {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgh-conv-'));
     try {

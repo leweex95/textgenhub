@@ -12,7 +12,7 @@ describe('Rendered persistent prompts', function () {
     const req = lifecycle.prepareRequest(item, 'request', prompt, []);
     const snapshot = { turns: [
       { role: 'user', text: 'Review [https://example.com/a](https://example.com/a) and report ' + String.fromCharCode(92) },
-      { role: 'assistant', text: 'Done' }
+      { role: 'assistant', text: 'Done', finished: true }
     ] };
     assert.equal(lifecycle.inspectTurns(req, snapshot, 100, 0).state, 'completed');
     assert.equal(lifecycle.inspectTurns(req, snapshot, 101, 0).state, 'completed');

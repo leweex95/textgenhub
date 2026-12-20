@@ -18,6 +18,16 @@ describe('persistent transcript hydration', () => {
     const f = fixture([transcript(''), transcript('partial'), transcript('complete')]);
     assert.equal((await stableSnapshot(f.read, f.options)).turns[1].text, 'complete');
   });
+  it('accepts identified agent progress only before a terminal answer', async () => {
+    const progress = { role: 'assistant', text: '', intermediate: true, finished: false, identity: 'progress' };
+    const complete = transcript('complete');
+    complete.turns[1].finished = true;
+    complete.turns.splice(1, 0, progress);
+    const f = fixture([complete]);
+    assert.deepEqual((await stableSnapshot(f.read, f.options)).turns, complete.turns);
+    const g = fixture([{ ...complete, turns: complete.turns.slice(0, 2) }]);
+    await assert.rejects(stableSnapshot(g.read, g.options), /transcript_not_stable/);
+  });
   it('fails closed when transcript never stabilizes', async () => {
     const f = fixture([transcript('')]);
     await assert.rejects(stableSnapshot(f.read, f.options), /transcript_not_stable/);

@@ -30,7 +30,10 @@ poetry run textgenhub conversation retrieve --handle $handle --request-id $reque
 caller deadline. A deadline returns the last state with `timedOut: true`.
 It never cancels generation. A stalled generation is reported with
 `stalled: true` and remains generating. Browser calls can take additional
-time beyond the polling deadline. The default wait is 24 hours and five
+time beyond the polling deadline. Browser subprocesses are bounded by
+`TEXTGENHUB_OPERATION_TIMEOUT_SECONDS` (default 300 seconds, maximum 3600).
+A submission timeout is uncertain and must be reconciled before any retry.
+The default wait is 24 hours and five
 consecutive outage polls end the wait. Call `retrieve` after completion.
 
 ## States and recovery
@@ -70,14 +73,27 @@ automatically. A crash before a new conversation's URL is recorded can leave
 an uncertain request that cannot be safely matched. Existing T1 requests
 without turn hashes may also remain uncertain.
 
+The persistent provider manages one tab in the verified configured profile.
+It closes other tabs, including unrelated and extension tabs, when opening an
+addressed conversation. Use a profile where those tabs may be closed. Browser
+operations serialize on the profile lock. Other providers retain their existing
+tab behavior.
+
 DOM evidence is conservative. Changed, truncated or virtualized histories,
 ambiguous user turns, absent message roles, and UI changes can prevent
-reconciliation. Completion requires an associated assistant turn, no stop
-control, and stable text for the configured interval. This is a UI heuristic,
-and a long tool pause can resemble completion. Limit and context detection
+reconciliation. Completion requires an associated assistant turn with an
+explicit final-assistant and final-response markers or a finished-successfully
+status and end-turn marker, no stop control,
+and stable text for the configured interval. Without the markers the state is
+`submission_outcome_uncertain` with `completion_unverified`. Limit and context detection
 depends on explicit English UI alerts. Review uncertain results in the
 original conversation. Never submit the same work under a new ID merely
 because a timeout occurred.
+
+Completed records from older versions lack terminal evidence. They are
+revalidated against the original conversation before delivery. Records without
+a prompt hash remain uncertain because their response ownership cannot be
+established.
 
 ## Windows acceptance
 
@@ -148,3 +164,25 @@ fix supports the observed role-bound transcript markers. With that fix, the
 Windows persistent-conversation script passed on the test conversation, and the
 Windows recovery script passed its caller-crash and interrupted-delivery checks.
 Browser interruption and overnight qualification remain pending.
+
+## Chat-open refusal
+
+When ChatGPT displays "We couldn't open this chat", TextGenHub records a
+hold for that exact conversation, including its other local handles. It does
+not submit, reload or switch chats while the hold is active. Status and
+retrieval can still return a response already saved locally.
+
+If the UI supplies a local retry time, operations remain blocked until the
+next occurrence of that time. A subsequent operation must verify the original
+conversation before submitting. If no time is supplied, the hold requires
+operator confirmation. Inspect the provider UI independently and only after
+the chat is available run:
+
+```powershell
+textgenhub conversation clear-chat-block --handle HANDLE --confirm-chat-available
+```
+
+The Python equivalent is `conversation.clear_chat_block(chat_available=True)`.
+Clearance does not replay a request. Reconcile any uncertain submission first.
+A timed hold cannot be cleared before its recorded retry time. The UI does
+not expose a date or timezone, so the local browser host clock is used.

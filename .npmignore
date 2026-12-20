@@ -17,6 +17,7 @@ build/
 *.egg-info/
 
 # Environment
+node_modules/
 .env
 .venv
 env/
