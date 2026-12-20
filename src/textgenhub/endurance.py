@@ -316,6 +316,9 @@ async def run(path, data, browser_interrupt=False):
                         reply = await submit(c["handle"], r["id"], prompt, r["interrupted"])
                         break
                     except ConversationError as exc:
+                        r["lastSubmitError"] = {"state": exc.state, "operation": exc.operation,
+                                                "kind": exc.error_kind}
+                        persist()
                         if (r["interrupted"] or attempt == 2 or exc.state not in
                                 ("service_unavailable", "submission_outcome_uncertain")):
                             raise
@@ -359,7 +362,9 @@ async def run(path, data, browser_interrupt=False):
                 persist()
                 return False
 
-        sent = await asyncio.gather(*(send(c, r) for c, r in batch))
+        # Submissions share the managed browser profile and its single tab.
+        # Keep the durable intents independent while serializing browser input.
+        sent = [await send(c, r) for c, r in batch]
         if not all(sent):
             return
         if first and browser_interrupt:

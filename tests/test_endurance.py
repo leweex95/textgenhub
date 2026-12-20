@@ -342,3 +342,43 @@ def test_scope_serializes_shared_browser_navigation(tmp_path):
         asyncio.run(e.run(tmp_path / "checkpoint.json", data))
     assert peak == 1
     assert data["scopeChecks"] == 1
+
+def test_submissions_serialize_shared_profile_but_retrieval_is_independent(tmp_path):
+    import time
+    active = 0
+    peak = 0
+    requests = {}
+
+    class Fake:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def verify(self, **kwargs):
+            return dict(verified=True, conversationId=self.handle, visibleConversationIds=["a", "b"])
+
+        def wait(self, rid, **kwargs):
+            return dict(state="completed", conversationId=self.handle)
+
+        def retrieve(self, rid):
+            return "TGH-" + rid
+
+        @staticmethod
+        def list():
+            return dict(conversations=[dict(handle=h, requests=[dict(requestId=r, observedUserTurnCount=1,
+                        submissionCount=1)]) for h, r in requests.items()])
+
+    async def send(handle, rid, prompt, interrupt):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        requests[handle] = rid
+        return dict(conversationId=handle)
+
+    data = dict(started=time.time(), duration=0.2, interval=900, session=0, metrics=e.metrics(), coverageGaps=[],
+                conversations=[dict(handle=h, id=h, requests=[]) for h in ("a", "b")])
+    with patch.object(e, "Conversation", Fake), patch.object(e, "submit", send):
+        asyncio.run(e.run(tmp_path / "checkpoint.json", data))
+    assert peak == 1
+    assert data["metrics"]["retrievalSucceeded"] == 2
