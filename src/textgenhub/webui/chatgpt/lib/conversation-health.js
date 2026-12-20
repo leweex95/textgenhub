@@ -1,3 +1,4 @@
+import { safeOperationDiagnostic } from './browser-operation.js';
 import { createHash } from 'node:crypto';
 
 const events = new Set(['submitted', 'completed', 'operation_error']);
@@ -7,10 +8,11 @@ const states = new Set(['prepared', 'submitted', 'generating', 'completed', 'fai
 const tag = value => value ? createHash('sha256').update(String(value)).digest('hex').slice(0, 16) : undefined;
 
 // Opt-in JSON lines on stderr. Only allowlisted codes and hashed identifiers leave here.
-export function diagnostic(event, { state, handle, requestId } = {}) {
+export function diagnostic(event, { state, handle, requestId, operation, errorKind } = {}) {
   if (process.env.TEXTGENHUB_DIAGNOSTICS !== '1' || !events.has(event)) return;
   console.error(JSON.stringify({ timestamp: new Date().toISOString(), event,
-    ...(states.has(state) ? { state } : {}), conversation: tag(handle), request: tag(requestId) }));
+    ...(states.has(state) ? { state } : {}),
+    ...(operation ? safeOperationDiagnostic({ operation, errorKind }) : {}), conversation: tag(handle), request: tag(requestId) }));
 }
 
 export function registrySummary(registry, health = false) {
