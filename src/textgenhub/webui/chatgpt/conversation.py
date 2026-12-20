@@ -114,8 +114,17 @@ class Conversation:
             except ConversationError as exc:
                 if exc.state != "service_unavailable":
                     raise
-                status = {"state": exc.state, "reason": "browser_operation_timeout"}
+                status = {"state": exc.state, "reason": ("operation_lock_busy" if str(exc) == "operation_lock_busy"
+                                                       else "browser_operation_timeout")}
             state = status["state"]
+            if status.get("reason") == "browser_lock_unowned":
+                return status  # An unowned uncertain submission requires explicit disposition.
+            if status.get("reason") == "operation_lock_busy":
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return {**status, "timedOut": True}
+                time.sleep(min(max(poll_interval, status.get("retryAfterMs", 2000) / 1000), remaining))
+                continue
             if status.get("reason") in ("conversation_identity_unknown", "history_changed", "legacy_request_unverifiable", "duplicate_user_turn", "identity_mismatch"):
                 return status
             if status.get("reason") == "completion_unverified":

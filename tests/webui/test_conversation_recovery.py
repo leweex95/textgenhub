@@ -82,3 +82,13 @@ def test_reconcile_never_submits(monkeypatch):
     assert calls[0][0] == "status"
     with pytest.raises(ValueError):
         Conversation("handle").status("request", stable_seconds=-1)
+
+
+def test_wait_distinguishes_local_contention_from_provider_outage(monkeypatch):
+    client = Conversation("handle")
+    states = iter([{"state": "service_unavailable", "reason": "operation_lock_busy"}] * 6 + [{"state": "completed"}])
+    monkeypatch.setattr(client, "status", lambda *a, **kw: next(states))
+    monkeypatch.setattr(transport.time, "sleep", lambda _: None)
+    assert client.wait("request", timeout=60, max_outage_polls=2)["state"] == "completed"
+    monkeypatch.setattr(client, "status", lambda *a, **kw: {"state": "service_unavailable", "reason": "browser_lock_unowned"})
+    assert client.wait("request")["reason"] == "browser_lock_unowned"

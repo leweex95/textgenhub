@@ -38,7 +38,10 @@ async function takeLock(file, timeout = 120000, recover = null) {
     catch (error) {
       if (!fs.existsSync(file)) throw error;
       const evidence = inspectAttemptLock(file);
-      if (recover && evidence.state === 'remote_outcome_uncertain') await recover();
+      if (recover && evidence.state === 'remote_outcome_uncertain') {
+        const recovered = await recover();
+        if (!recovered && fs.existsSync(file)) throw fail('service_unavailable', 'browser_lock_unowned');
+      }
       if (evidence.recovery_permitted) {
         try { reconcileAttemptLock(file); } catch {}
       }
@@ -331,12 +334,12 @@ async function main() {
         accountLock = await takeLock(registryPath + '.account.' + accountKey + '.lock');
         const restriction = await transaction(r => restrictionFor(r, accountKey));
         if (command === 'submit' && restriction) throw fail(restriction.state, 'account_restriction');
-        browserLock = await takeLock(lockPath, 120000, async () => {
+        browserLock = await takeLock(lockPath, 15000, async () => {
           // A different conversation may own an interrupted submission on this port.
           // Only the exact persisted owner can authorize archiving its dead lock.
           const owners = await transaction(r => Object.values(r.conversations).flatMap(c =>
             Object.values(c.requests || {}).map(q => q.lockOwner).filter(Boolean)));
-          reconcileRegisteredPersistentLock(lockPath, owners);
+          return reconcileRegisteredPersistentLock(lockPath, owners);
         });
         phase = 'connect';
         ({ browser } = await connected(session));
@@ -432,6 +435,12 @@ async function main() {
           await transaction(r => { recordRestriction(r, accountKey, state); writeRegistry(r); });
         }
         diagnostic('operation_error', { state, handle: item.handle });
+        // Local ownership contention is not a provider outage. Never open the
+        // service breaker or change request state merely because a lock is busy.
+        if (state === 'service_unavailable' && ['operation_lock_busy', 'browser_lock_unowned'].includes(error.message)) {
+          if (command === 'submit') throw fail(state, error.message);
+          return result(handle, id, item, state, { reason: error.message, retryAfterMs: 2000 });
+        }
         if (error.state && ['profile_mismatch', 'profile_not_configured'].includes(error.message)) {
           if (command === 'submit') throw fail(state, error.message);
           return result(handle, id, item, state, { reason: error.message });

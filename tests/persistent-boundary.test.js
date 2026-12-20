@@ -138,6 +138,24 @@ describe('Combined persistent transport boundaries', function () {
     assert.deepEqual(read().chats[ids[1]], []);
   });
 
+  it('reports an unowned uncertain browser lock without changing the request or replaying', () => {
+    ok(submit(handles[0], 'r1'), 'first');
+    const sessionDir = process.platform === 'win32' ? path.join(dir, 'textgenhub') :
+      path.join(dir, '.local', 'share', 'textgenhub');
+    const lock = path.join(sessionDir, 'sessions.json.19222.lock');
+    const row = { schema_version: 1, owner: '12345678-1234-1234-1234-123456789abc', pid: 2147483647,
+      phase: 'acquired', observed_ms: Date.now() };
+    fs.writeFileSync(lock, JSON.stringify(row) + '\n' + JSON.stringify({ ...row, phase: 'submission_uncertain' }) + '\n');
+    const before = JSON.parse(fs.readFileSync(registry)).conversations[handles[0]].requests.r1;
+    const result = ok(status(handles[0], 'r1'));
+    assert.equal(result.reason, 'browser_lock_unowned');
+    const after = JSON.parse(fs.readFileSync(registry)).conversations[handles[0]];
+    assert.deepEqual(after.requests.r1, before);
+    assert.equal(after.breaker, undefined);
+    assert.equal(fs.existsSync(lock), true);
+    assert.equal(read().submissions, 1);
+  });
+
   it('reconnects after transport failure without a second submission', () => {
     ok(submit(handles[0], 'r1'), 'first');
     const offline = spawnSync(process.execPath, args(...status(handles[0], 'r1')), {
