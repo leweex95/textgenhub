@@ -2,8 +2,11 @@
 export const composerSelectors = [
   '[contenteditable="true"]#prompt-textarea',
   '[contenteditable="true"][data-testid="composerInput"]',
-  '[contenteditable="true"][role="textbox"]',
-  'textarea'
+  'form [contenteditable="true"][role="textbox"]',
+  '[contenteditable="true"][aria-label="Work with ChatGPT"]',
+  '.ProseMirror[contenteditable="true"]',
+  'textarea#prompt-textarea',
+  'form textarea'
 ];
 export function readComposerText(selectors) {
   for (const selector of selectors) {
