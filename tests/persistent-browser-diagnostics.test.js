@@ -16,9 +16,9 @@ describe('Persistent browser diagnostics', function () {
     assert.equal(safeOperationDiagnostic({ operation: secret, name: secret }).operation, 'unknown');
   });
 
-  it('uses the same role-based textbox for preparation and verification', async function () {
+  it('uses the same scoped composer for preparation and verification', async function () {
     const { composerSelectors, readComposerText } = await import('../src/textgenhub/webui/chatgpt/lib/composer.js');
-    const selector = '[contenteditable="true"][role="textbox"]';
+    const selector = '.ProseMirror[contenteditable="true"]';
     assert.ok(composerSelectors.includes(selector));
     global.document = { querySelector: s => s === selector
       ? { innerText: 'test prompt', offsetParent: {}, getAttribute: () => null } : null };
