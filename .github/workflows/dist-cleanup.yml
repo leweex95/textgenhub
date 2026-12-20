@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  pull_request:
+    paths:
+      - '.github/workflows/dist-cleanup.yml'
+      - 'pyproject.toml'
+      - 'package.json'
+      - 'src/textgenhub/package.json'
 
 permissions:
   contents: read
@@ -18,7 +24,7 @@ jobs:
           python-version: '3.13'
       - name: Verify release tag matches package versions
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
         run: |
           python - <<'PY'
           import json
@@ -28,7 +34,7 @@ jobs:
 
           version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["tool"]["poetry"]["version"]
           expected = "v" + version
-          if os.environ["RELEASE_TAG"] != expected:
+          if os.environ["RELEASE_TAG"] and os.environ["RELEASE_TAG"] != expected:
               raise SystemExit(f"Tag {os.environ['RELEASE_TAG']} does not match {expected}")
           for path in ("package.json", "src/textgenhub/package.json"):
               if json.loads(Path(path).read_text(encoding="utf-8"))["version"] != version:
