@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { composerSelectors, readComposerText } from './lib/composer.js';
 import { runBrowserOperation, safeOperationDiagnostic } from './lib/browser-operation.js';
 import { readConversationDom } from './lib/conversation-dom.js';
-import { stableSnapshot } from './lib/snapshot-stability.js';
+import { stableSnapshot, snapshotWithBaseline } from './lib/snapshot-stability.js';
 import { globalLogger } from './lib/logger.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
@@ -266,7 +266,7 @@ async function main() {
         }
         if (conversationIdFrom(page.url()) !== item.conversationId)
           throw fail('conversation_unavailable', 'identity_mismatch');
-        const observation = inspectTurns(req, await snapshot(page), Date.now(), duration(options['stable-ms'], 10000),
+        const observation = inspectTurns(req, await snapshotWithBaseline(() => snapshot(page), req.baseline), Date.now(), duration(options['stable-ms'], 10000),
           duration(options['stall-ms'], 120000));
         if (observation.state === 'service_unavailable') throw fail('service_unavailable', 'malformed_or_unavailable_service');
         if (observation.state === 'conversation_unavailable') throw fail('conversation_unavailable', 'conversation_temporarily_inaccessible');
