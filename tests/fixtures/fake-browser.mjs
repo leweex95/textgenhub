@@ -34,6 +34,7 @@ export async function ensureLoggedIn() {
 }
 export async function prepareComposerAndSubmit(page, prompt, _debug, _speed, before) {
   page.composer = prompt;
+  if (process.env.TGH_TEST_FAULT === 'composer-failure') throw new Error('Composer unavailable');
   await before();
   if (process.env.TGH_TEST_FAULT === 'before-submit') process.exit(76);
   const data = read();

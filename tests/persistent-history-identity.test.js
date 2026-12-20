@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { digest, historyEvidence, historyBaseline, baselineForRequest, inspectTurns } from '../src/textgenhub/webui/chatgpt/lib/request-lifecycle.js';
+import { digest, historyEvidence, historyBaseline, anchoredSnapshot, baselineForRequest, inspectTurns } from '../src/textgenhub/webui/chatgpt/lib/request-lifecycle.js';
 
 describe('journaled transcript identity', () => {
   const prompt = 'Read https://example.com/a';
@@ -40,5 +40,19 @@ describe('journaled transcript identity', () => {
     assert.equal(inspectTurns(request, visible, 1000, 0).state, 'completed');
     visible.turns[1].text = 'changed answer';
     assert.equal(inspectTurns(request, visible, 1000, 0).reason, 'history_changed');
+  });
+  it('handles virtualized older turns while verifying the latest exact journal pair', () => {
+    const older = [{ role: 'user', text: 'Older' }, { role: 'assistant', text: 'Answer' }];
+    const initial = { turns: [...older, ...original.turns] };
+    const selected = anchoredSnapshot(initial, evidence);
+    const request = { anchoredHistory: true, baselineEvidence: evidence,
+      baseline: historyBaseline(selected, evidence), promptHash: digest('new request') };
+    const current = { turns: [...rendered.turns, { role: 'user', text: 'new request' },
+      { role: 'assistant', text: 'new answer' }], generating: true };
+    assert.deepEqual(baselineForRequest(request, current).slice(0, 2), request.baseline);
+    assert.equal(inspectTurns(request, current).state, 'generating');
+    assert.equal(anchoredSnapshot({ turns: [...original.turns, ...original.turns] }, evidence), null);
+    current.turns[1].text = 'Changed answer';
+    assert.equal(inspectTurns(request, current).reason, 'history_changed');
   });
 });

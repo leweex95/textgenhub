@@ -11,7 +11,7 @@ import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
-import { prepareRequest, transition, inspectTurns, turnBaseline, historyEvidence, historyBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated, baselineEnd, matchesObservedPrompt } from './lib/request-lifecycle.js';
+import { prepareRequest, transition, inspectTurns, turnBaseline, historyEvidence, historyBaseline, anchoredSnapshot, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated, baselineEnd, matchesObservedPrompt } from './lib/request-lifecycle.js';
 import { accountIdentity, restrictionFor, recordRestriction } from './lib/account-restrictions.js';
 import { managedPage, closeOtherPages } from './lib/managed-page.js';
 
@@ -356,9 +356,13 @@ async function main() {
           if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
           const related = Object.values(registry.conversations).filter(c => c.handle === item.handle ||
             (item.conversationId && c.conversationId === item.conversationId));
-          const evidence = historyEvidence(related.flatMap(c => Object.values(c.requests)));
-          req = prepareRequest(item, id, prompt, historyBaseline(before, evidence));
+          const evidence = historyEvidence(related.flatMap(c => Object.values(c.requests))
+            .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)));
+          const selected = anchoredSnapshot(before, evidence);
+          if (!selected) throw fail('service_unavailable', 'history_anchor_unverified');
+          req = prepareRequest(item, id, prompt, historyBaseline(selected, evidence));
           req.baselineEvidence = evidence;
+          req.anchoredHistory = true;
           req.lockOwner = browserLock.owner;
           await save();
           phase = 'composer';
@@ -437,6 +441,13 @@ async function main() {
         return result(handle, id, item, observation.state, observation);
       } catch (error) {
         const state = error.state || classifyProblem(error);
+        // The click is reachable only after the durable uncertainty transition.
+        // A still-prepared request therefore never reached the submit boundary.
+        if (command === 'submit' && req?.state === 'prepared') {
+          transition(req, 'failed');
+          observeState(req, { state: 'failed', reason: 'pre_submission_failed' });
+          await save();
+        }
         if (['authentication_required', 'usage_limit_reached'].includes(state)) {
           await transaction(r => { recordRestriction(r, accountKey, state); writeRegistry(r); });
         }
@@ -458,11 +469,11 @@ async function main() {
           if (command === 'submit') throw fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, error.message);
           const observation = { state, reason: error.state ? error.message : 'authentication',
             ...(state === 'conversation_unavailable' ? { permanent: error.message === 'conversation_not_found' } : {}) };
-          if (req) { observeState(req, observation); await save(); }
+          if (req && req.state !== 'failed') { observeState(req, observation); await save(); }
           return result(handle, id, item, state, { ...observation, ...safe });
         }
         item.breaker = recordOutage(item.breaker, Date.now());
-        if (req) observeState(req, { state, reason: error.state ? error.message : 'browser_operation_interrupted' });
+        if (req && req.state !== 'failed') observeState(req, { state, reason: error.state ? error.message : 'browser_operation_interrupted' });
         await save();
         if (command === 'submit') throw Object.assign(fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, phase + '_interrupted'), safe);
         if (attempt === attempts - 1 || item.breaker.openUntil > Date.now())

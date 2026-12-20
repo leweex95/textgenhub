@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.3.9 - 2026-12-20
+## 3.3.10 - 2026-12-20
 
 - Add persistent addressed conversations, durable request recovery and multi-conversation monitoring.
 - Preserve verified transcript identity and Markdown responses across browser restarts.

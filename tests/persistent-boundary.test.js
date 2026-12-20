@@ -88,6 +88,18 @@ describe('Combined persistent transport boundaries', function () {
     assert.equal(read().submissions, 1);
   });
 
+  it('releases a proven pre-submission failure without permitting request replay', () => {
+    const child = run(submit(handles[0], 'r1'), 'first', 'composer-failure');
+    assert.notEqual(child.status, 0);
+    const saved = JSON.parse(fs.readFileSync(registry)).conversations[handles[0]].requests.r1;
+    assert.equal(saved.state, 'failed');
+    assert.equal(saved.lastObservation.reason, 'pre_submission_failed');
+    assert.equal(read().submissions, 0);
+    assert.notEqual(run(submit(handles[0], 'r1'), 'first').status, 0);
+    assert.equal(ok(submit(handles[0], 'r2'), 'second').state, 'submitted');
+    assert.equal(read().submissions, 1);
+  });
+
   it('does not replay a crash before the actual submit when outcome is uncertain', () => {
     assert.equal(run(submit(handles[0], 'r1'), 'first', 'before-submit').status, 76);
     assert.equal(read().submissions, 0);
