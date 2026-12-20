@@ -14,8 +14,12 @@ export async function stableSnapshot(read, {
     if (snapshot.problem || snapshot.generating) return snapshot;
     const valid = Array.isArray(snapshot.turns) &&
       (!requireTurns || snapshot.turns.length > 0) &&
-      snapshot.turns.every(t => ['user', 'assistant'].includes(t.role) &&
-        typeof t.text === 'string' && t.text.trim().length > 0);
+      snapshot.turns.every((t, index) => ['user', 'assistant'].includes(t.role) &&
+        typeof t.text === 'string' && (t.text.trim().length > 0 ||
+          (t.role === 'assistant' && t.intermediate === true && !!t.identity && t.finished === false &&
+           snapshot.turns.slice(index + 1).some((next, offset, rest) =>
+             next.role === 'assistant' && next.finished === true &&
+             !rest.slice(0, offset).some(prior => prior.role === 'user')))));
     const signature = valid ? JSON.stringify(turnBaseline(snapshot)) : undefined;
     const time = now();
     if (!valid || signature !== previous) {
