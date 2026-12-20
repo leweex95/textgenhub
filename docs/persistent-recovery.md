@@ -148,8 +148,8 @@ live acceptance remain pending until their respective Windows checks pass.
 On 2026-12-18, the PR head passed 25 JavaScript tests and 37 Python tests
 on Windows. Python required disabling incompatible auto-loaded pytest plugins.
 The configured Chrome 159 session was launched for a fresh test submission.
-The T1 command returned Ă˘â‚¬Ĺ›ChatGPT did not assign a conversation URL after
-submission.Ă˘â‚¬ĹĄ The request was retained as uncertain and its browser lock
+The T1 command returned “ChatGPT did not assign a conversation URL after
+submission.” The request was retained as uncertain and its browser lock
 was preserved. The exact test turn could not be verified in the browser.
 The existing-conversation acceptance script therefore remains unverified.
 No replay or lock abandonment was performed.
@@ -167,7 +167,7 @@ Browser interruption and overnight qualification remain pending.
 
 ## Chat-open refusal
 
-When ChatGPT displays â€śWe couldn't open this chatâ€ť, TextGenHub records a
+When ChatGPT displays "We couldn't open this chat", TextGenHub records a
 hold for that exact conversation, including its other local handles. It does
 not submit, reload or switch chats while the hold is active. Status and
 retrieval can still return a response already saved locally.
