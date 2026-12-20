@@ -13,6 +13,14 @@ const transitions = {
   completed: [], failed: []
 };
 export const digest = text => createHash('sha256').update(String(text).replace(/\s+/g, ' ').trim()).digest('hex');
+// Accept only a rendering transformation whose digest matches the saved prompt.
+export function matchesObservedPrompt(request, text) {
+  const hashes = [request.promptHash, request.renderedPromptHash].filter(Boolean);
+  const normalized = String(text).replace(/\s+/g, ' ').trim();
+  const unlinked = normalized.replace(/\[(https:\/\/[^\s\]]+)\]\(\1\)/g, '$1');
+  return [normalized, unlinked].some(value => hashes.includes(digest(value)) ||
+    (value.endsWith(String.fromCharCode(32, 92)) && hashes.includes(digest(value.slice(0, -2)))));
+}
 export function transition(request, state, now = Date.now()) {
   if (request.state === state) return;
   if (!transitions[request.state]?.includes(state)) throw new Error('Invalid request transition');
@@ -27,6 +35,7 @@ export function prepareRequest(item, id, prompt, baseline, now = Date.now()) {
   if (Object.values(item.requests).some(r => !['completed', 'complete', 'failed'].includes(r.state || r.status)))
     throw new Error('Conversation has an outstanding request');
   const request = { state: 'prepared', createdAt: now, updatedAt: now, promptHash: digest(prompt),
+    renderedPromptHash: digest(prompt.replace(/^ {0,3}(?:`{3,}|~{3,})[^\n]*$/gm, '')),
     baseline, conversationId: item.conversationId, history: [{ state: 'prepared', at: now }] };
   item.requests[id] = request;
   return request;
@@ -45,9 +54,9 @@ export function inspectTurns(request, snapshot, now = Date.now(), stableMs = 100
       base.some((hash, i) => digest(turns[i].role + ':' + turns[i].text) !== hash))
     return { state: 'submission_outcome_uncertain', reason: 'history_changed' };
   const added = turns.slice(base.length);
-  if (added.filter(t => t.role === 'user' && digest(t.text) === request.promptHash).length > 1)
+  if (added.filter(t => t.role === 'user' && matchesObservedPrompt(request, t.text)).length > 1)
     return { state: 'submission_outcome_uncertain', reason: 'duplicate_user_turn' };
-  if (!added.length || added[0].role !== 'user' || digest(added[0].text) !== request.promptHash ||
+  if (!added.length || added[0].role !== 'user' || !matchesObservedPrompt(request, added[0].text) ||
       added.slice(1).some(t => t.role === 'user'))
     return { state: 'submission_outcome_uncertain', reason: 'turn_not_verified' };
   if (snapshot.problem === 'failed' && !snapshot.generating) return { state: 'failed', reason: 'generation_failed' };

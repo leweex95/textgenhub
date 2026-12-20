@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.1 - 2026-12-20
+
+- Verify persistent prompts against narrowly normalized rendered turns.
+- Persist the conversation identity before waiting for verification and
+  reconcile uncertain submissions without resending them.
+
 ## 3.3.0 - 2026-12-19
 
 - Add ChatGPT model and Power selection with strict and warning modes.
