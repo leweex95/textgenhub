@@ -43,8 +43,25 @@ export function historyBaseline(snapshot, evidence) {
     return digest(t.role + ':' + t.text);
   });
 }
-export const baselineForRequest = (request, snapshot) => Array.isArray(request.baselineEvidence)
-  ? historyBaseline(snapshot, request.baselineEvidence) : turnBaseline(snapshot);
+// ChatGPT may virtualize older transcript containers on navigation. Anchor to
+// the latest completed journal pair and require it to occur exactly once.
+export function anchoredSnapshot(snapshot, evidence) {
+  if (!evidence.length) return snapshot;
+  const anchor = evidence.at(-1);
+  const indices = [];
+  for (let i = 0; i + 1 < snapshot.turns.length; i++) {
+    const user = snapshot.turns[i], assistant = snapshot.turns[i + 1];
+    if (user.role === 'user' && matchesObservedPrompt(anchor, user.text) &&
+        assistant.role === 'assistant' && digest(assistant.text) === anchor.responseHash) indices.push(i);
+  }
+  if (indices.length !== 1) return null;
+  return { ...snapshot, turns: snapshot.turns.slice(indices[0]) };
+}
+export const baselineForRequest = (request, snapshot) => {
+  if (!Array.isArray(request.baselineEvidence)) return turnBaseline(snapshot);
+  const selected = request.anchoredHistory ? anchoredSnapshot(snapshot, request.baselineEvidence) : snapshot;
+  return selected ? historyBaseline(selected, request.baselineEvidence) : [];
+};
 export function transition(request, state, now = Date.now()) {
   if (request.state === state) return;
   if (!transitions[request.state]?.includes(state)) throw new Error('Invalid request transition');
@@ -72,6 +89,10 @@ export function inspectTurns(request, snapshot, now = Date.now(), stableMs = 100
       snapshot.turns.some(t => !t || !['user', 'assistant'].includes(t.role) || typeof t.text !== 'string'))
     return { state: 'service_unavailable', reason: 'malformed_dom' };
   if (snapshot.problem && snapshot.problem !== 'failed') return { state: snapshot.problem };
+  if (request.anchoredHistory) {
+    snapshot = anchoredSnapshot(snapshot, request.baselineEvidence);
+    if (!snapshot) return { state: 'submission_outcome_uncertain', reason: 'history_changed' };
+  }
   const turns = snapshot.turns;
   const base = request.baseline;
   const observedBaseline = baselineForRequest(request, snapshot);

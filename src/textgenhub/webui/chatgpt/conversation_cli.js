@@ -12,7 +12,7 @@ import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit, scrapeResponse } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity } from './lib/conversation-store.js';
-import { prepareRequest, transition, inspectTurns, historyEvidence, historyBaseline, baselineForRequest, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, matchesObservedPrompt } from './lib/request-lifecycle.js';
+import { prepareRequest, transition, inspectTurns, historyEvidence, historyBaseline, anchoredSnapshot, baselineForRequest, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, matchesObservedPrompt } from './lib/request-lifecycle.js';
 
 // The persistent interface emits its own content-free diagnostics.
 globalLogger.log = () => {};
@@ -211,8 +211,11 @@ async function main() {
           if (before.generating) throw fail('submission_outcome_uncertain', 'previous_generation_active');
           if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
           const evidence = historyEvidence(Object.values(item.requests));
-          req = prepareRequest(item, id, prompt, historyBaseline(before, evidence));
+          const selected = anchoredSnapshot(before, evidence);
+          if (!selected) throw fail('service_unavailable', 'history_anchor_unverified');
+          req = prepareRequest(item, id, prompt, historyBaseline(selected, evidence));
           req.baselineEvidence = evidence;
+          req.anchoredHistory = true;
           req.lockOwner = browserLock.owner;
           await save();
           await runBrowserOperation('composer_preparation', () => prepareComposerAndSubmit(page, prompt, false, null, async () => {
