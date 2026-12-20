@@ -25,6 +25,26 @@ export function matchesObservedPrompt(request, text) {
   return [normalized, withoutControl, unlinked].some(value => hashes.includes(digest(value)) ||
     (value.endsWith(String.fromCharCode(32, 92)) && hashes.includes(digest(value.slice(0, -2)))));
 }
+// Only journaled completed turns may use rendering-tolerant identities.
+export function historyEvidence(requests) {
+  return requests.filter(r => r.state === 'completed' && r.promptHash && typeof r.response === 'string')
+    .map(r => ({ promptHash: r.promptHash, renderedPromptHash: r.renderedPromptHash,
+      responseHash: digest(r.response) }));
+}
+export function historyBaseline(snapshot, evidence) {
+  return snapshot.turns.map(t => {
+    if (t.role === 'user') {
+      const match = evidence.find(e => matchesObservedPrompt(e, t.text));
+      if (match) return digest('journal-user:' + match.promptHash);
+    } else if (t.role === 'assistant') {
+      const hash = digest(t.text);
+      if (evidence.some(e => e.responseHash === hash)) return digest('journal-assistant:' + hash);
+    }
+    return digest(t.role + ':' + t.text);
+  });
+}
+export const baselineForRequest = (request, snapshot) => Array.isArray(request.baselineEvidence)
+  ? historyBaseline(snapshot, request.baselineEvidence) : turnBaseline(snapshot);
 export function transition(request, state, now = Date.now()) {
   if (request.state === state) return;
   if (!transitions[request.state]?.includes(state)) throw new Error('Invalid request transition');
@@ -54,8 +74,9 @@ export function inspectTurns(request, snapshot, now = Date.now(), stableMs = 100
   if (snapshot.problem && snapshot.problem !== 'failed') return { state: snapshot.problem };
   const turns = snapshot.turns;
   const base = request.baseline;
+  const observedBaseline = baselineForRequest(request, snapshot);
   if (!Array.isArray(base) || turns.length < base.length ||
-      base.some((hash, i) => digest(turns[i].role + ':' + turns[i].text) !== hash))
+      base.some((hash, i) => observedBaseline[i] !== hash))
     return { state: 'submission_outcome_uncertain', reason: 'history_changed' };
   const added = turns.slice(base.length);
   if (added.filter(t => t.role === 'user' && matchesObservedPrompt(request, t.text)).length > 1)
