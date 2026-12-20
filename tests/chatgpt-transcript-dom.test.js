@@ -41,6 +41,12 @@ describe('ChatGPT transcript DOM variants', function () {
     assert.match(snapshot.turns[2].text, /```orchestrator-response-v1\n\{"schema_version":"1.0"\}\n```$/);
     assert.doesNotMatch(snapshot.turns[2].text, /Copy|ChatGPT/);
   });
+  it('escapes backslashes before table delimiters in Markdown', async () => {
+    await page.setContent('<main><div data-message-author-role="assistant" data-message-status="finished_successfully" data-end-turn="true"><table><tr><th>Path</th></tr><tr><td>one\\|two</td></tr></table></div></main>');
+    const text = (await page.evaluate(readConversationDom)).turns[0].text;
+    assert.ok(text.includes(String.raw`one\\\|two`), text);
+  });
+
   it('fails closed on missing response containers and supports legacy markup', async () => {
     await page.setContent('<main><div data-transcript-key><h4 data-conversation-role="assistant">ChatGPT</h4></div></main>');
     assert.equal((await page.evaluate(readConversationDom)).turns[0].role, 'unknown');

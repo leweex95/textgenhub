@@ -34,7 +34,7 @@ export function readConversationDom() {
     }
     if (node.tagName === 'TABLE') {
       const rows = [...node.querySelectorAll('tr')].map(row => [...row.querySelectorAll('th,td')]
-        .map(cell => [...cell.childNodes].map(markdown).join('').trim().replace(/\|/g, '\\|').replace(/\n/g, ' ')));
+        .map(cell => [...cell.childNodes].map(markdown).join('').trim().replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ')));
       if (!rows.length) return '';
       const line = cells => '| ' + cells.join(' | ') + ' |';
       return '\n\n' + [line(rows[0]), line(rows[0].map(() => '---')), ...rows.slice(1).map(line)].join('\n') + '\n\n';
