@@ -1,3 +1,5 @@
+import { composerSelectors } from './composer.js';
+import { runBrowserOperation } from './browser-operation.js';
 import puppeteer from 'puppeteer';
 import { NoPageError, LoginRequiredError, SessionInvalidError, ScrapeError, SubmissionUncertainError, ResponseTimeoutError } from './errors.js';
 import { globalLogger } from './logger.js';
@@ -337,12 +339,7 @@ async function getArticleCount(page) {
 export { getArticleCount, prepareComposerAndSubmit };
 
 async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed, beforeSubmit = null, submitMode = 'enter') {
-  const composerSelectors = [
-    '[contenteditable="true"]#prompt-textarea',
-    '[contenteditable="true"][data-testid="composerInput"]',
-    '[contenteditable="true"][role="textbox"]',
-    'textarea'
-  ];
+
   if (debug) console.log(`[DEBUG] Waiting for composer selectors: ${composerSelectors.join(', ')}`);
 
   // Ensure page is interactive before proceeding
@@ -429,12 +426,22 @@ async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed, before
     if (debug) console.log(`[DEBUG] Puppeteer focus failed: ${focusError.message}`);
   }
 
-  await typeWithDelay(page, prompt, activeComposerSelector, typingSpeed);
+  if (submitMode === 'button') {
+    // Use browser input so the editor's state receives the same events as real typing.
+    await page.keyboard.down('Control');
+    try { await page.keyboard.press('A'); } finally { await page.keyboard.up('Control'); }
+    await page.keyboard.sendCharacter(prompt);
+  } else {
+    await typeWithDelay(page, prompt, activeComposerSelector, typingSpeed);
+  }
   if (debug) console.log(`[DEBUG] Typed prompt: ${prompt}`);
 
-  if (beforeSubmit) await beforeSubmit();
-  if (submitMode === 'button') await clickPersistentSubmit(page);
-  else await page.keyboard.press('Enter');
+  if (submitMode === 'button')
+    await runBrowserOperation('submission', () => clickPersistentSubmit(page, beforeSubmit));
+  else {
+    if (beforeSubmit) await beforeSubmit();
+    await page.keyboard.press('Enter');
+  }
   if (debug) console.log('[DEBUG] Pressed Enter');
 
   await new Promise(resolve => setTimeout(resolve, 2000));

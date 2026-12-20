@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { composerSelectors, readComposerText } from './lib/composer.js';
+import { runBrowserOperation, safeOperationDiagnostic } from './lib/browser-operation.js';
 import { readConversationDom } from './lib/conversation-dom.js';
 import { globalLogger } from './lib/logger.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
@@ -79,7 +81,7 @@ async function verifyProfile(browser, session) {
   } finally { await diagnostic.close().catch(() => {}); }
 }
 async function snapshot(page) {
-  return page.evaluate(readConversationDom);
+  return runBrowserOperation('dom_snapshot', () => page.evaluate(readConversationDom));
 }
 function result(handle, requestId, item, state, extra = {}) {
   // Keep the original T1 status spelling for existing callers.
@@ -189,16 +191,16 @@ async function main() {
     const attempts = command === 'submit' ? 1 : 3;
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
-        browserLock = await takeLock(lockPath, 120000, async () => {
+        browserLock = await runBrowserOperation('browser_lock', () => takeLock(lockPath, 120000, async () => {
           // A different conversation may own an interrupted submission on this port.
           // Only the exact persisted owner can authorize archiving its dead lock.
           const owners = await transaction(r => Object.values(r.conversations).flatMap(c =>
             Object.values(c.requests || {}).map(q => q.lockOwner).filter(Boolean)));
           reconcileRegisteredPersistentLock(lockPath, owners);
-        });
-        ({ browser } = await connected(session));
-        await verifyProfile(browser, session);
-        const page = await openPage(browser, item, command === 'submit' && !item.conversationId);
+        }));
+        ({ browser } = await runBrowserOperation('browser_connection', () => connected(session)));
+        await runBrowserOperation('profile_verification', () => verifyProfile(browser, session));
+        const page = await runBrowserOperation('conversation_navigation', () => openPage(browser, item, command === 'submit' && !item.conversationId));
         if (command === 'submit') {
           const prompt = fs.readFileSync(0, 'utf8');
           if (!prompt.trim()) throw fail('failed', 'Prompt is required');
@@ -209,21 +211,19 @@ async function main() {
           req = prepareRequest(item, id, prompt, turnBaseline(before));
           req.lockOwner = browserLock.owner;
           await save();
-          transition(req, 'submission_outcome_uncertain');
-          await save();
-          browserLock.mark('submission_uncertain');
-          await prepareComposerAndSubmit(page, prompt, false, null, async () => {
+          await runBrowserOperation('composer_preparation', () => prepareComposerAndSubmit(page, prompt, false, null, async () => {
             if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
             else if (page.url() !== 'https://chatgpt.com/') throw new Error('Fresh conversation changed');
             const current = await snapshot(page);
             if (current.generating || current.problem || JSON.stringify(turnBaseline(current)) !== JSON.stringify(req.baseline))
               throw new Error('Conversation changed before submission');
-            const composer = await page.evaluate(() => {
-              const el = document.querySelector('[contenteditable="true"]#prompt-textarea, [contenteditable="true"][data-testid="composerInput"], textarea');
-              return el?.innerText || el?.value || '';
-            });
+            const composer = await page.evaluate(readComposerText, composerSelectors);
             if (!matchesObservedPrompt(req, composer)) throw new Error('Composer prompt mismatch');
-          }, 'button');
+            // Persist uncertainty immediately before the only action that can submit.
+            transition(req, 'submission_outcome_uncertain');
+            await save();
+            browserLock.mark('submission_uncertain');
+          }, 'button'));
           if (!item.conversationId) {
             await page.waitForFunction(() => /^https:\/\/(chatgpt\.com|chat\.openai\.com)\/c\/[a-f0-9-]+/i.test(location.href),
               { timeout: 30000 });
@@ -282,7 +282,8 @@ async function main() {
         return result(handle, id, item, observation.state, observation);
       } catch (error) {
         const state = error.state || classifyProblem(error);
-        diagnostic('operation_error', { state, handle: item.handle });
+        const safe = safeOperationDiagnostic(error);
+        diagnostic('operation_error', { state, operation: safe.operation, errorKind: safe.errorKind });
         if (error.state && ['profile_mismatch', 'profile_not_configured'].includes(error.message)) {
           if (command === 'submit') throw fail(state, error.message);
           return result(handle, id, item, state, { reason: error.message });
@@ -294,14 +295,14 @@ async function main() {
           const observation = { state, reason: error.state ? error.message : 'authentication',
             ...(state === 'conversation_unavailable' ? { permanent: error.message === 'conversation_not_found' } : {}) };
           if (req) { observeState(req, observation); await save(); }
-          return result(handle, id, item, state, observation);
+          return result(handle, id, item, state, { ...observation, ...safe });
         }
         item.breaker = recordOutage(item.breaker, Date.now());
         if (req) observeState(req, { state, reason: error.state ? error.message : 'browser_operation_interrupted' });
         await save();
-        if (command === 'submit') throw fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, 'browser_operation_interrupted');
+        if (command === 'submit') throw Object.assign(fail(req?.state === 'submission_outcome_uncertain' ? req.state : state, 'browser_operation_interrupted'), safe);
         if (attempt === attempts - 1 || item.breaker.openUntil > Date.now())
-          return result(handle, id, item, state, { reason: error.state ? error.message : 'browser_operation_interrupted',
+          return result(handle, id, item, state, { ...safe, reason: error.state ? error.message : 'browser_operation_interrupted',
             ...(temporaryConversation ? { permanent: false } : {}), retryAfterMs: retryDelay(item.breaker, Date.now()) });
       } finally {
         if (browser) { try { await browser.disconnect(); } catch {} browser = null; }
@@ -312,6 +313,6 @@ async function main() {
   } finally { if (operationLock) operationLock.releaseIfSafe(); }
 }
 main().then(value => console.log(JSON.stringify(value))).catch(error => {
-  console.error(JSON.stringify({ error: error.message, state: error.state || 'failed' }));
+  console.error(JSON.stringify({ error: error.operation ? 'browser_operation_interrupted' : error.message, state: error.state || 'failed', ...safeOperationDiagnostic(error) }));
   process.exitCode = 1;
 });

@@ -17,9 +17,12 @@ from ... import _ensure_node_deps
 class ConversationError(RuntimeError):
     """A persistent conversation operation failed with a machine-readable state."""
 
-    def __init__(self, state: str, message: str):
+    def __init__(self, state: str, message: str, *, operation: str = 'unknown', error_kind: str = 'Error', reason: str = 'unspecified'):
         super().__init__(message)
         self.state = state
+        self.operation = operation
+        self.error_kind = error_kind
+        self.reason = reason
 
 
 class Conversation:
@@ -127,7 +130,8 @@ def _run(*args: str, stdin: str | None = None) -> dict[str, Any]:
             error = json.loads(result.stderr.strip().splitlines()[-1])
         except (ValueError, IndexError):
             error = {}
-        raise ConversationError(error.get("state", "failed"), error.get("error", "Persistent ChatGPT operation failed"))
+        raise ConversationError(error.get("state", "failed"), error.get("error", "Persistent ChatGPT operation failed"),
+                                operation=error.get("operation", "unknown"), error_kind=error.get("errorKind", "Error"), reason=error.get("reason", "unspecified"))
     try:
         return json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
