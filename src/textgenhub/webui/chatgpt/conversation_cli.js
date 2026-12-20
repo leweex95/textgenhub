@@ -11,7 +11,7 @@ import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
-import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated, baselineEnd, matchesObservedPrompt } from './lib/request-lifecycle.js';
+import { prepareRequest, transition, inspectTurns, turnBaseline, historyEvidence, historyBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated, baselineEnd, matchesObservedPrompt } from './lib/request-lifecycle.js';
 import { accountIdentity, restrictionFor, recordRestriction } from './lib/account-restrictions.js';
 import { managedPage, closeOtherPages } from './lib/managed-page.js';
 
@@ -354,7 +354,11 @@ async function main() {
           if (before.problem) throw fail(before.problem, 'service_condition');
           if (before.generating) throw fail('submission_outcome_uncertain', 'previous_generation_active');
           if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
-          req = prepareRequest(item, id, prompt, turnBaseline(before));
+          const related = Object.values(registry.conversations).filter(c => c.handle === item.handle ||
+            (item.conversationId && c.conversationId === item.conversationId));
+          const evidence = historyEvidence(related.flatMap(c => Object.values(c.requests)));
+          req = prepareRequest(item, id, prompt, historyBaseline(before, evidence));
+          req.baselineEvidence = evidence;
           req.lockOwner = browserLock.owner;
           await save();
           phase = 'composer';

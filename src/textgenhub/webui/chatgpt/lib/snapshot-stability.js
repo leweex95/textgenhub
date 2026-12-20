@@ -33,7 +33,7 @@ export async function stableSnapshot(read, {
 // A newly opened page may briefly expose empty historical message bodies.
 // Retry reads only. A changed baseline is never accepted as equivalent.
 export async function snapshotWithBaseline(read, baseline, {
-  timeoutMs = 15000, intervalMs = 250, now = Date.now,
+  timeoutMs = 15000, intervalMs = 250, now = Date.now, hash = turnBaseline,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 } = {}) {
   const deadline = now() + timeoutMs;
@@ -41,7 +41,7 @@ export async function snapshotWithBaseline(read, baseline, {
   do {
     snapshot = await read();
     if (snapshot.problem || !Array.isArray(baseline) || !Array.isArray(snapshot.turns)) return snapshot;
-    const hashes = turnBaseline(snapshot);
+    const hashes = hash(snapshot);
     if (baseline.every((hash, index) => hashes[index] === hash)) return snapshot;
     const remaining = deadline - now();
     if (remaining <= 0) break;

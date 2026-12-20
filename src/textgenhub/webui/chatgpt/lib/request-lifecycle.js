@@ -26,6 +26,26 @@ export function matchesObservedPrompt(request, text) {
   return [normalized, withoutControl, unlinked].some(value => hashes.includes(digest(value)) ||
     (value.endsWith(String.fromCharCode(32, 92)) && hashes.includes(digest(value.slice(0, -2)))));
 }
+// Only journaled completed turns may use rendering-tolerant identities.
+export function historyEvidence(requests) {
+  return requests.filter(r => r.state === 'completed' && r.promptHash && typeof r.response === 'string')
+    .map(r => ({ promptHash: r.promptHash, renderedPromptHash: r.renderedPromptHash,
+      responseHash: digest(r.response) }));
+}
+export function historyBaseline(snapshot, evidence) {
+  return snapshot.turns.map(t => {
+    if (t.role === 'user') {
+      const match = evidence.find(e => matchesObservedPrompt(e, t.text));
+      if (match) return digest('journal-user:' + match.promptHash);
+    } else if (t.role === 'assistant') {
+      const hash = digest(t.text);
+      if (evidence.some(e => e.responseHash === hash)) return digest('journal-assistant:' + hash);
+    }
+    return turnFingerprint(t);
+  });
+}
+export const baselineForRequest = (request, snapshot) => Array.isArray(request.baselineEvidence)
+  ? historyBaseline(snapshot, request.baselineEvidence) : turnBaseline(snapshot);
 export function transition(request, state, now = Date.now()) {
   if (request.state === state) return;
   if (!transitions[request.state]?.includes(state)) throw new Error('Invalid request transition');
@@ -100,8 +120,8 @@ const turnFingerprint = t => digest(t.role + ':' +
   (t.role === 'assistant' && t.identity ? 'id:' + t.identity : t.text));
 export const turnBaseline = snapshot => snapshot.turns.map(turnFingerprint);
 
-function fingerprintMatches(hash, turn) {
-  return !!turn && (turnFingerprint(turn) === hash || digest(turn.role + ':' + turn.text) === hash ||
+function fingerprintMatches(hash, turn, evidence) {
+  return !!turn && ((Array.isArray(evidence) && historyBaseline({ turns: [turn] }, evidence)[0] === hash) || turnFingerprint(turn) === hash || digest(turn.role + ':' + turn.text) === hash ||
     (turn.legacyText && digest(turn.role + ':' + turn.legacyText) === hash));
 }
 
@@ -111,12 +131,12 @@ export function baselineEnd(request, turns) {
   const base = request.baseline;
   if (!Array.isArray(base) || !Array.isArray(turns)) return -1;
   if (!base.length) return 0;
-  if (turns.length >= base.length && base.every((hash, i) => fingerprintMatches(hash, turns[i]))) return base.length;
+  if (turns.length >= base.length && base.every((hash, i) => fingerprintMatches(hash, turns[i], request.baselineEvidence))) return base.length;
   const candidates = [];
   for (let end = 2; end <= turns.length; end++) {
     if (turns[end - 2].role !== 'user' || turns[end - 1].role !== 'assistant') continue;
     let b = base.length - 1, t = end - 1, matched = 0;
-    while (b >= 0 && t >= 0 && fingerprintMatches(base[b], turns[t])) { b--; t--; matched++; }
+    while (b >= 0 && t >= 0 && fingerprintMatches(base[b], turns[t], request.baselineEvidence)) { b--; t--; matched++; }
     if (matched >= 2 && (b < 0 || t < 0)) candidates.push(end);
   }
   return candidates.length === 1 ? candidates[0] : -1;
