@@ -242,7 +242,7 @@ def test_retry_requires_live_absence_confirmation(tmp_path):
         pass
 
     data = dict(started=time.time(), duration=0.1, interval=900, session=0, metrics=e.metrics(), coverageGaps=[],
-                faultTypes=["client"], conversations=[dict(handle=h, id=h, requests=[]) for h in ("a", "b")])
+                faultTypes=[], conversations=[dict(handle=h, id=h, requests=[]) for h in ("a", "b")])
     with patch.object(e, "Conversation", Fake), patch.object(e, "submit", send), patch.object(e.asyncio, "sleep", no_delay):
         asyncio.run(e.run(tmp_path / "checkpoint.json", data))
     assert sorted(confirmed) == ["a", "b"]
@@ -382,3 +382,17 @@ def test_submissions_serialize_shared_profile_but_retrieval_is_independent(tmp_p
         asyncio.run(e.run(tmp_path / "checkpoint.json", data))
     assert peak == 1
     assert data["metrics"]["retrievalSucceeded"] == 2
+
+def test_worker_reports_error_without_exposing_prompt(capsys):
+    class Fake:
+        def __init__(self, handle):
+            pass
+
+        def submit(self, prompt, request):
+            raise e.ConversationError("service_unavailable", "private prompt")
+
+    with patch.object(e, "Conversation", Fake):
+        asyncio.run(e.worker("handle", "request", "private prompt"))
+    result = json.loads(capsys.readouterr().out)
+    assert result["workerError"] == "service_unavailable"
+    assert "private" not in json.dumps(result)

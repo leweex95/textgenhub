@@ -124,7 +124,13 @@ def verdict(data, now):
 
 async def worker(handle, request, prompt):
     # The parent can terminate this caller after the provider acknowledges submission.
-    result = await asyncio.to_thread(Conversation(handle).submit, prompt, request)
+    try:
+        result = await asyncio.to_thread(Conversation(handle).submit, prompt, request)
+    except ConversationError as exc:
+        # The parent must reconcile before retrying even a pre-submission error.
+        print(json.dumps({"workerError": exc.state, "operation": getattr(exc, "operation", "unknown"),
+                          "kind": getattr(exc, "error_kind", "Error")}), flush=True)
+        return
     print(json.dumps(result), flush=True)
     await asyncio.sleep(86400)
 
@@ -141,8 +147,14 @@ async def submit(handle, request, prompt, interrupt):
         child.stdin.close()
         line = await asyncio.wait_for(child.stdout.readline(), 180)
         if not line:
-            raise RuntimeError("Submission acknowledgement unavailable")
-        return json.loads(line)
+            raise ConversationError("service_unavailable", "Submission acknowledgement unavailable")
+        result = json.loads(line)
+        if "workerError" in result:
+            error = ConversationError(result["workerError"], "Worker submission interrupted")
+            error.operation = result.get("operation", "unknown")
+            error.error_kind = result.get("kind", "Error")
+            raise error
+        return result
     finally:
         if child.returncode is None:
             child.kill()
@@ -316,10 +328,10 @@ async def run(path, data, browser_interrupt=False):
                         reply = await submit(c["handle"], r["id"], prompt, r["interrupted"])
                         break
                     except ConversationError as exc:
-                        r["lastSubmitError"] = {"state": exc.state, "operation": exc.operation,
-                                                "kind": exc.error_kind}
+                        r["lastSubmitError"] = {"state": exc.state, "operation": getattr(exc, "operation", "unknown"),
+                                                "kind": getattr(exc, "error_kind", "Error")}
                         persist()
-                        if (r["interrupted"] or attempt == 2 or exc.state not in
+                        if (attempt == 2 or exc.state not in
                                 ("service_unavailable", "submission_outcome_uncertain")):
                             raise
                         confirmed = await asyncio.to_thread(Conversation(c["handle"]).confirm_unsubmitted, prompt, r["id"])

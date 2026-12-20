@@ -348,7 +348,9 @@ async function main() {
         phase = 'profile';
         await runBrowserOperation('profile_verification', () => verifyProfile(browser, session));
         phase = 'open';
-        const page = await runBrowserOperation('conversation_navigation', () => openPage(browser, item, command === 'submit' && !item.conversationId, command === 'submit'));
+        const navigate = force => runBrowserOperation('conversation_navigation', () =>
+          openPage(browser, item, command === 'submit' && !item.conversationId, force || command === 'submit'));
+        const page = command === 'submit' ? await navigate(true) : await recoverSuspendedNavigation(navigate);
         phase = 'observe';
         if (command === 'submit') {
           phase = 'baseline';
