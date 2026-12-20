@@ -22,6 +22,7 @@ describe('Combined persistent transport boundaries', function () {
     assert.equal(child.status, 0, child.stderr);
     return JSON.parse(child.stdout.trim().split('\n').at(-1));
   }
+  const initial = () => [{ role: 'user', text: 'prior request' }, { role: 'assistant', text: 'prior answer', finished: true }];
   const read = () => JSON.parse(fs.readFileSync(remote, 'utf8'));
   const write = data => fs.writeFileSync(remote, JSON.stringify(data));
   const submit = (handle, id) => ['submit', '--handle', handle, '--request-id', id];
@@ -40,7 +41,7 @@ describe('Combined persistent transport boundaries', function () {
     }));
     env = { ...process.env, LOCALAPPDATA: dir, HOME: dir, TEXTGENHUB_CONVERSATIONS: registry,
       TGH_TEST_REMOTE: remote, TGH_TEST_PROFILE: profile };
-    write({ chats: Object.fromEntries(ids.map(id => [id, []])), submissions: 0 });
+    write({ chats: Object.fromEntries(ids.map(id => [id, initial()])), submissions: 0 });
     handles = ids.map(id => ok(['attach', '--id', id]).handle);
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -55,7 +56,7 @@ describe('Combined persistent transport boundaries', function () {
     assert.equal(ok(status(handles[0], 'r1')).state, 'completed');
     assert.equal(ok(['retrieve', '--handle', handles[0], '--request-id', 'r1']).response, 'answer:first');
     assert.equal(read().submissions, 1);
-    assert.deepEqual(read().chats[ids[1]], []);
+    assert.deepEqual(read().chats[ids[1]], initial());
   });
 
   it('recovers a response extracted just before the completion rename', () => {
@@ -75,12 +76,12 @@ describe('Combined persistent transport boundaries', function () {
     delete saved.conversations[handles[0]].requests.r1.completionEvidence;
     fs.writeFileSync(registry, JSON.stringify(saved));
     const data = read();
-    data.chats[ids[0]][1].finished = false;
+    data.chats[ids[0]].at(-1).finished = false;
     write(data);
     const result = ok(['retrieve', '--handle', handles[0], '--request-id', 'r1']);
     assert.equal(result.state, 'submission_outcome_uncertain');
     assert.equal(result.response, undefined);
-    data.chats[ids[0]][1].finished = true;
+    data.chats[ids[0]].at(-1).finished = true;
     write(data);
     assert.equal(ok(status(handles[0], 'r1')).state, 'completed');
     assert.equal(ok(['retrieve', '--handle', handles[0], '--request-id', 'r1']).response, 'answer:first');
@@ -123,7 +124,7 @@ describe('Combined persistent transport boundaries', function () {
     ok(submit(handles[0], 'r1'), 'first');
     const data = read();
     data.generating = true;
-    data.chats[ids[0]][1] = { role: 'assistant', text: 'partial', finished: false };
+    data.chats[ids[0]][data.chats[ids[0]].length - 1] = { role: 'assistant', text: 'partial', finished: false };
     write(data);
     assert.equal(ok(status(handles[0], 'r1')).state, 'generating');
     write({ ...data, navigateTo: 'https://chatgpt.com/c/' + ids[1] });
@@ -135,7 +136,7 @@ describe('Combined persistent transport boundaries', function () {
     assert.equal(later.status, 0, later.stderr);
     assert.equal(JSON.parse(later.stdout.trim().split('\n').at(-1)).state, 'conversation_unavailable');
     assert.equal(read().submissions, 1);
-    assert.deepEqual(read().chats[ids[1]], []);
+    assert.deepEqual(read().chats[ids[1]], initial());
   });
 
   it('reports an unowned uncertain browser lock without changing the request or replaying', () => {
@@ -197,8 +198,8 @@ describe('Combined persistent transport boundaries', function () {
     assert.equal(results.slice(0, 2).filter(r => r.code === 0).length, 1);
     assert.equal(results[2].code, 0, results[2].err);
     assert.equal(read().submissions, 2);
-    assert.equal(read().chats[ids[0]].filter(t => t.role === 'user').length, 1);
-    assert.equal(read().chats[ids[1]][0].text, 'independent');
+    assert.equal(read().chats[ids[0]].filter(t => t.role === 'user' && t.text !== 'prior request').length, 1);
+    assert.equal(read().chats[ids[1]].at(-2).text, 'independent');
   });
 
   it('detects a duplicated remote turn without claiming completion', () => {
@@ -228,8 +229,8 @@ describe('Combined persistent transport boundaries', function () {
       assert.equal(ok(['restriction-clear', '--session', '0', '--confirm-provider-available']).cleared, true);
       ok(submit(handles[1], 'r2'), 'second');
       assert.equal(read().submissions, 2);
-      assert.equal(read().chats[ids[0]][0].text, 'first');
-      assert.equal(read().chats[ids[1]][0].text, 'second');
+      assert.equal(read().chats[ids[0]].at(-2).text, 'first');
+      assert.equal(read().chats[ids[1]].at(-2).text, 'second');
     });
   }
   it('propagates restrictions across configured profiles for the same account', () => {

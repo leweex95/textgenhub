@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { stableSnapshot } from '../src/textgenhub/webui/chatgpt/lib/snapshot-stability.js';
+import { stableSnapshot, snapshotWithBaseline } from '../src/textgenhub/webui/chatgpt/lib/snapshot-stability.js';
+import { turnBaseline } from '../src/textgenhub/webui/chatgpt/lib/request-lifecycle.js';
 
 describe('persistent transcript hydration', () => {
   function fixture(snapshots) {
@@ -27,5 +28,17 @@ describe('persistent transcript hydration', () => {
     const active = { ...transcript('partial'), generating: true };
     const g = fixture([active]);
     assert.equal(await stableSnapshot(g.read, g.options), active);
+  });
+  it('waits for the exact saved baseline during retrieval', async () => {
+    const f = fixture([transcript(''), transcript('complete')]);
+    const baseline = turnBaseline(transcript('complete'));
+    const result = await snapshotWithBaseline(f.read, baseline, f.options);
+    assert.deepEqual(turnBaseline(result), baseline);
+  });
+  it('never accepts a changed baseline after the read deadline', async () => {
+    const f = fixture([transcript('changed')]);
+    const baseline = turnBaseline(transcript('original'));
+    const result = await snapshotWithBaseline(f.read, baseline, f.options);
+    assert.notDeepEqual(turnBaseline(result), baseline);
   });
 });

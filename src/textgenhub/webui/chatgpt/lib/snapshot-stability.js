@@ -29,3 +29,23 @@ export async function stableSnapshot(read, {
   } while (now() <= deadline);
   throw Object.assign(new Error('transcript_not_stable'), { state: 'service_unavailable' });
 }
+
+// A newly opened page may briefly expose empty historical message bodies.
+// Retry reads only. A changed baseline is never accepted as equivalent.
+export async function snapshotWithBaseline(read, baseline, {
+  timeoutMs = 15000, intervalMs = 250, now = Date.now,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+} = {}) {
+  const deadline = now() + timeoutMs;
+  let snapshot;
+  do {
+    snapshot = await read();
+    if (snapshot.problem || !Array.isArray(baseline) || !Array.isArray(snapshot.turns)) return snapshot;
+    const hashes = turnBaseline(snapshot);
+    if (baseline.every((hash, index) => hashes[index] === hash)) return snapshot;
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(intervalMs, remaining));
+  } while (now() <= deadline);
+  return snapshot; // The caller's exact baseline check will reject a mismatch.
+}
