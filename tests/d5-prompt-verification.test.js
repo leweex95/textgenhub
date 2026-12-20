@@ -29,6 +29,14 @@ describe('Rendered persistent prompts', function () {
     assert.equal(lifecycle.inspectTurns(req, { turns: [exact] }).reason, 'history_changed');
   });
 
+  it('verifies a long bubble with the trailing Show more control only by digest', function () {
+    const item = { conversationId: 'conversation', requests: {} };
+    const req = lifecycle.prepareRequest(item, 'request', 'Long prompt', []);
+    const observed = 'Long prompt\n' + String.fromCharCode(92) + '\n\nShow more';
+    assert.equal(lifecycle.matchesObservedPrompt(req, observed), true);
+    assert.equal(lifecycle.matchesObservedPrompt(req, observed.replace('Long', 'Other')), false);
+  });
+
   it('recovers delayed turns without resubmitting', function () {
     const item = { conversationId: 'conversation', requests: {} };
     const req = lifecycle.prepareRequest(item, 'request', 'Hello', []);
