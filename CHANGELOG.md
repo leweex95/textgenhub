@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.9 - 2026-12-20
+
+- Add persistent addressed conversations, durable request recovery and multi-conversation monitoring.
+- Preserve verified transcript identity and Markdown responses across browser restarts.
+- Serialize controlled browser interruptions and provide a resumable endurance qualification harness.
+
 ## 3.3.5 - 2026-12-20
 
 - Align persistent composer selection and verification with the current ChatGPT textbox and Send control.
