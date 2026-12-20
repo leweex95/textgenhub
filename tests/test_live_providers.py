@@ -9,6 +9,7 @@ from textgenhub.local import ollama
 
 PROVIDERS = {
     "chatgpt": webui.chatgpt.ask,
+    "gemini": webui.gemini.ask,
     "deepseek": webui.deepseek.ask,
     "perplexity": webui.perplexity.ask,
     "grok": webui.grok.ask,

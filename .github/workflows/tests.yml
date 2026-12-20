@@ -43,7 +43,7 @@ jobs:
         run: |
           poetry check --lock
           poetry build
-          python -c "from pathlib import Path; from zipfile import ZipFile; wheel = next(Path('dist').glob('*.whl')); names = set(ZipFile(wheel).namelist()); required = {'textgenhub/package.json', 'textgenhub/package-lock.json', 'textgenhub/core/browser-manager.cjs', 'textgenhub/webui/chatgpt/chatgpt_cli.js', 'textgenhub/webui/chatgpt/lib/index.js', 'textgenhub/webui/chatgpt/lib/conversation-scope.js', 'textgenhub/webui/chatgpt/conversation_cli.js', 'textgenhub/webui/chatgpt/endurance-browser.js', 'textgenhub/webui/chatgpt/lib/conversation-health.js', 'textgenhub/endurance.py', 'textgenhub/webui/chatgpt/lib/conversation-dom.js'}; assert required <= names, required - names"
+          python -c "from pathlib import Path; from zipfile import ZipFile; wheel = next(Path('dist').glob('*.whl')); names = set(ZipFile(wheel).namelist()); required = {'textgenhub/package.json', 'textgenhub/package-lock.json', 'textgenhub/core/browser-manager.cjs', 'textgenhub/webui/chatgpt/chatgpt_cli.js', 'textgenhub/webui/chatgpt/lib/index.js', 'textgenhub/webui/chatgpt/lib/conversation-scope.js', 'textgenhub/webui/chatgpt/conversation_cli.js', 'textgenhub/webui/chatgpt/endurance-browser.js', 'textgenhub/webui/chatgpt/lib/conversation-health.js', 'textgenhub/endurance.py', 'textgenhub/webui/chatgpt/lib/conversation-dom.js', 'textgenhub/webui/gemini/conversation_cli.js', 'textgenhub/webui/gemini/conversation.cjs', 'textgenhub/webui/gemini/conversation-dom.js', 'textgenhub/webui/gemini/sessions.js', 'textgenhub/webui/gemini/conversation.py'}; assert required <= names, required - names"
 
       - name: Run unit tests with coverage
         run: poetry run pytest -m "not integration" --cov=textgenhub --cov-report=xml
@@ -192,3 +192,43 @@ jobs:
             test "$(git rev-parse 'refs/tags/v3.3.0^{commit}')" = "$GITHUB_SHA"
           fi
           gh release create v3.3.0 --target "$GITHUB_SHA" --title "TextGenHub v3.3.0" --notes-file docs/releases/v3.3.0.md
+
+  release-v3-4:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publish TextGenHub v3.4.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['tool']['poetry']['version'])")
+          if [ "$version" != "3.4.0" ]; then exit 0; fi
+          previous=$(git show "$BEFORE:pyproject.toml" | python3 -c "import sys,tomllib; print(tomllib.loads(sys.stdin.read())['tool']['poetry']['version'])")
+          if [ "$previous" != "3.3.8" ]; then exit 0; fi
+          python3 - <<'PY'
+          import json, tomllib
+          version = tomllib.load(open("pyproject.toml", "rb"))["tool"]["poetry"]["version"]
+          manifests = [json.load(open(p)) for p in ("package.json", "src/textgenhub/package.json")]
+          assert all(m["version"] == version for m in manifests)
+          assert manifests[0]["dependencies"] == manifests[1]["dependencies"]
+          for p in ("package-lock.json", "src/textgenhub/package-lock.json"):
+              lock = json.load(open(p))
+              assert lock["version"] == lock["packages"][""]["version"] == version
+          PY
+          if gh release view v3.4.0 --json tagName >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 0
+          fi
+          if git rev-parse --verify refs/tags/v3.4.0 >/dev/null 2>&1; then
+            test "$(git rev-parse 'refs/tags/v3.4.0^{commit}')" = "$GITHUB_SHA"
+          fi
+          gh release create v3.4.0 --target "$GITHUB_SHA" --title "TextGenHub v3.4.0" --notes-file docs/releases/v3.4.0.md

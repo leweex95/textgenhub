@@ -7,6 +7,7 @@ import { runBrowserOperation, safeOperationDiagnostic } from './lib/browser-oper
 import { readConversationDom } from './lib/conversation-dom.js';
 import { stableSnapshot, snapshotWithBaseline } from './lib/snapshot-stability.js';
 import { globalLogger } from './lib/logger.js';
+import { registeredBrowserOwners } from './lib/provider-lock-owners.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit, scrapeResponse } from './lib/index.js';
@@ -16,7 +17,7 @@ import { prepareRequest, transition, inspectTurns, historyEvidence, historyBasel
 // The persistent interface emits its own content-free diagnostics.
 globalLogger.log = () => {};
 
-const sessionsPath = process.platform === 'win32'
+const sessionsPath = process.env.TEXTGENHUB_SESSIONS_FILE ? path.resolve(process.env.TEXTGENHUB_SESSIONS_FILE) : process.platform === 'win32'
   ? path.join(process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE, 'AppData', 'Local'), 'textgenhub', 'sessions.json')
   : path.join(process.env.HOME || '/tmp', '.local/share/textgenhub/sessions.json');
 const registryPath = process.env.TEXTGENHUB_CONVERSATIONS || path.join(path.dirname(sessionsPath), 'conversations.json');
@@ -197,7 +198,7 @@ async function main() {
           // Only the exact persisted owner can authorize archiving its dead lock.
           const owners = await transaction(r => Object.values(r.conversations).flatMap(c =>
             Object.values(c.requests || {}).map(q => q.lockOwner).filter(Boolean)));
-          reconcileRegisteredPersistentLock(lockPath, owners);
+          reconcileRegisteredPersistentLock(lockPath, [...owners, ...registeredBrowserOwners(sessionsPath)]);
         }));
         ({ browser } = await runBrowserOperation('browser_connection', () => connected(session)));
         await runBrowserOperation('profile_verification', () => verifyProfile(browser, session));

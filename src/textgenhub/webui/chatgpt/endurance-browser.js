@@ -5,7 +5,7 @@ import { acquireAttemptLock } from './lib/attempt-lock.js';
 
 // Qualification only. The caller must confirm that this is a dedicated profile.
 async function closeDedicatedBrowser() {
-  const file = process.platform === 'win32'
+  const file = process.env.TEXTGENHUB_SESSIONS_FILE ? path.resolve(process.env.TEXTGENHUB_SESSIONS_FILE) : process.platform === 'win32'
     ? path.join(process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE, 'AppData', 'Local'), 'textgenhub', 'sessions.json')
     : path.join(process.env.HOME || '/tmp', '.local/share/textgenhub/sessions.json');
   const index = Number(process.argv[2]);
