@@ -11,7 +11,7 @@ import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit, scrapeResponse } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity } from './lib/conversation-store.js';
-import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, matchesObservedPrompt } from './lib/request-lifecycle.js';
+import { prepareRequest, transition, inspectTurns, historyEvidence, historyBaseline, baselineForRequest, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, matchesObservedPrompt } from './lib/request-lifecycle.js';
 
 // The persistent interface emits its own content-free diagnostics.
 globalLogger.log = () => {};
@@ -209,14 +209,16 @@ async function main() {
           if (before.problem) throw fail(before.problem, 'service_condition');
           if (before.generating) throw fail('submission_outcome_uncertain', 'previous_generation_active');
           if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
-          req = prepareRequest(item, id, prompt, turnBaseline(before));
+          const evidence = historyEvidence(Object.values(item.requests));
+          req = prepareRequest(item, id, prompt, historyBaseline(before, evidence));
+          req.baselineEvidence = evidence;
           req.lockOwner = browserLock.owner;
           await save();
           await runBrowserOperation('composer_preparation', () => prepareComposerAndSubmit(page, prompt, false, null, async () => {
             if (item.conversationId) assertIdentity(item, conversationIdFrom(page.url()));
             else if (page.url() !== 'https://chatgpt.com/') throw new Error('Fresh conversation changed');
             const current = await snapshot(page);
-            if (current.generating || current.problem || JSON.stringify(turnBaseline(current)) !== JSON.stringify(req.baseline))
+            if (current.generating || current.problem || JSON.stringify(baselineForRequest(req, current)) !== JSON.stringify(req.baseline))
               throw new Error('Conversation changed before submission');
             const composer = await page.evaluate(readComposerText, composerSelectors);
             if (!matchesObservedPrompt(req, composer)) throw new Error('Composer prompt mismatch');
@@ -266,7 +268,7 @@ async function main() {
         }
         if (conversationIdFrom(page.url()) !== item.conversationId)
           throw fail('conversation_unavailable', 'identity_mismatch');
-        const observation = inspectTurns(req, await snapshotWithBaseline(() => snapshot(page), req.baseline), Date.now(), duration(options['stable-ms'], 10000),
+        const observation = inspectTurns(req, await snapshotWithBaseline(() => snapshot(page), req.baseline, { hash: s => baselineForRequest(req, s) }), Date.now(), duration(options['stable-ms'], 10000),
           duration(options['stall-ms'], 120000));
         if (observation.state === 'service_unavailable') throw fail('service_unavailable', 'malformed_or_unavailable_service');
         if (observation.state === 'conversation_unavailable') throw fail('conversation_unavailable', 'conversation_temporarily_inaccessible');
