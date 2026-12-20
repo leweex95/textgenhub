@@ -33,6 +33,32 @@ export function writeConversationScope(file, scope) {
   }
 }
 
+export async function prepareFreshChat(page, priorIds, { reuse = true } = {}) {
+  const current = new URL(page.url());
+  const atHome = current.origin === 'https://chatgpt.com' && current.pathname === '/' && !current.search;
+  if (reuse) {
+    const draft = await page.evaluate(() => [...document.querySelectorAll(
+      '#prompt-textarea, textarea, [contenteditable="true"][role="textbox"]'
+    )].some(el => (el.value || el.textContent || '').trim()));
+    if (draft) throw new Error('Current chat contains an unsubmitted draft; refusing to overwrite it');
+  }
+  const empty = () => !document.querySelector(
+    'main article, main [data-message-author-role], main [data-conversation-role], main [data-turn-transcript]'
+  );
+  if (!reuse || !atHome || !await page.evaluate(empty)) await page.goto(HOME, nav);
+  if (page.url() !== HOME) throw new Error('Could not open a fresh ChatGPT homepage');
+  await page.waitForSelector('#prompt-textarea, textarea, [contenteditable="true"][role="textbox"]', { visible: true, timeout: 15000 });
+  const fresh = await page.evaluate(() => !document.querySelector(
+    'main article, main [data-message-author-role], main [data-conversation-role], main [data-turn-transcript]'
+  ) && ![...document.querySelectorAll('#prompt-textarea, textarea, [contenteditable="true"][role="textbox"]')]
+    .some(el => (el.value || el.textContent || '').trim()));
+  if (!fresh) throw new Error('ChatGPT homepage is not empty');
+  const ids = await page.evaluate(() => [...document.querySelectorAll('a[href]')]
+    .filter(a => a.origin === location.origin && /^\/c\/[a-f0-9-]+$/i.test(a.pathname))
+    .map(a => a.pathname.slice(3)));
+  for (const id of ids) priorIds.add(id);
+}
+
 export async function prepareScopedChat(page, scope, priorIds) {
   if (scope) {
     // An explicit ID is the only permitted continuation, even after a browser restart.
@@ -50,16 +76,7 @@ export async function prepareScopedChat(page, scope, priorIds) {
     // Never silently fork an existing caller-owned conversation.
     throw new Error('Scoped conversation could not be restored; explicit new scope required');
   }
-  await page.goto(HOME, nav);
-  if (page.url() !== HOME) throw new Error('Could not open a fresh scoped conversation');
-  const fresh = await page.evaluate(() => !document.querySelector('main article, main [data-message-author-role]') &&
-    ![...document.querySelectorAll('#prompt-textarea, textarea')].some(el => (el.value || el.textContent || '').trim()));
-  if (!fresh) throw new Error('Scoped conversation homepage is not empty');
-  const historyIds = await page.evaluate(() => [...document.querySelectorAll('a[href]')]
-    .map(a => new URL(a.href, location.origin))
-    .filter(a => a.origin === location.origin && /^\/c\/[a-f0-9-]+$/i.test(a.pathname))
-    .map(a => a.pathname.slice(3)));
-  for (const id of historyIds) priorIds.add(id);
+  await prepareFreshChat(page, priorIds, { reuse: false });
   return null;
 }
 

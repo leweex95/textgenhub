@@ -171,6 +171,12 @@ describe('Combined persistent transport boundaries', function () {
     assert.equal(read().submissions, 1);
   });
 
+  it('retries an exclusive open when the competing lock has already disappeared', () => {
+    const child = run(submit(handles[0], 'r1'), 'first', 'lock-release-race');
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(read().submissions, 1);
+  });
+
   it('serializes competing submissions and allows an independent conversation', async () => {
     function asyncRun(parts, input) {
       return new Promise((resolve, reject) => {

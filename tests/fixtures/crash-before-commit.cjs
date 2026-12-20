@@ -12,3 +12,15 @@ fs.renameSync = function (from, to) {
   }
   return rename.call(this, from, to);
 };
+
+if (process.env.TGH_TEST_FAULT === 'lock-release-race') {
+  const open = fs.openSync;
+  let injected = false;
+  fs.openSync = function (file, flags, ...args) {
+    if (!injected && flags === 'wx' && String(file).includes('.conversation.') && String(file).endsWith('.lock')) {
+      injected = true;
+      throw Object.assign(new Error('simulated competing owner released'), { code: 'EEXIST' });
+    }
+    return open.call(this, file, flags, ...args);
+  };
+}

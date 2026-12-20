@@ -1,5 +1,30 @@
 # Changelog
 
+## 3.3.4 - 2026-12-20
+
+- Verify persistent composer content and click the enabled Send control once.
+- Preserve uncertain outcomes for reconciliation after a lost acknowledgement.
+
+## 3.3.3 - 2026-12-20
+
+- Accept the plain Show more control variant when verifying a saved prompt.
+
+## 3.3.2 - 2026-12-20
+
+- Verify long persistent prompts when the transcript includes the trailing
+  Show more control, using the original prompt digest.
+
+## 3.3.1 - 2026-12-20
+
+- Verify persistent prompts against narrowly normalized rendered turns.
+- Persist the conversation identity before waiting for verification and
+  reconcile uncertain submissions without resending them.
+
+## 3.3.0 - 2026-12-19
+
+- Add ChatGPT model and Power selection with strict and warning modes.
+- Verify fresh chat navigation and preserve unsubmitted drafts.
+
 ## 3.2.0 — 2026-12-18
 
 - Add persistent addressed ChatGPT conversations with durable request state and separate submission and retrieval.

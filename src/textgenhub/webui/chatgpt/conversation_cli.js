@@ -8,7 +8,7 @@ import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
 import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prepareComposerAndSubmit } from './lib/index.js';
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
-import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated, baselineEnd } from './lib/request-lifecycle.js';
+import { prepareRequest, transition, inspectTurns, turnBaseline, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated, baselineEnd, matchesObservedPrompt } from './lib/request-lifecycle.js';
 import { accountIdentity, restrictionFor, recordRestriction } from './lib/account-restrictions.js';
 import { managedPage, closeOtherPages } from './lib/managed-page.js';
 
@@ -36,7 +36,11 @@ async function takeLock(file, timeout = 120000, recover = null) {
   do {
     try { return acquireAttemptLock(file); }
     catch (error) {
-      if (!fs.existsSync(file)) throw error;
+      // Another owner can release the file between exclusive open and inspection.
+      if (!fs.existsSync(file)) {
+        if (error.message === 'Browser session is busy or has a stale lock' && Date.now() < deadline) continue;
+        throw error;
+      }
       const evidence = inspectAttemptLock(file);
       if (recover && evidence.state === 'remote_outcome_uncertain') {
         const recovered = await recover();
@@ -270,8 +274,8 @@ async function main() {
         if (command === 'confirm-unsubmitted') {
           const prompt = fs.readFileSync(0, 'utf8');
           if (!prompt.trim()) throw new Error('Prompt is required');
-          const hashes = [digest(prompt), renderedPromptDigest(prompt)];
-          return { confirmedUnsubmitted: !dom.turns.some(t => t.role === 'user' && hashes.includes(digest(t.text))) };
+          const expected = { promptHash: digest(prompt), renderedPromptHash: renderedPromptDigest(prompt) };
+          return { confirmedUnsubmitted: !dom.turns.some(t => t.role === 'user' && matchesObservedPrompt(expected, t.text)) };
         }
         const visibleConversationIds = Object.hasOwn(options, 'include-visible')
           ? [...new Set((await browser.pages()).map(p => conversationIdFrom(p.url())).filter(Boolean))] : undefined;
@@ -371,8 +375,13 @@ async function main() {
             const current = await snapshot(page, item);
             if (current.generating || current.problem || baselineEnd(req, current.turns) !== current.turns.length)
               throw fail('submission_outcome_uncertain', 'history_changed_before_submit');
+            const composer = await page.evaluate(() => {
+              const el = document.querySelector('[contenteditable="true"]#prompt-textarea, [contenteditable="true"][data-testid="composerInput"], textarea');
+              return el?.innerText || el?.value || '';
+            });
+            if (!matchesObservedPrompt(req, composer)) throw fail('submission_outcome_uncertain', 'composer_prompt_mismatch');
             phase = 'submit';
-          });
+          }, 'button');
           phase = 'acknowledgement';
           if (!item.conversationId) {
             await page.waitForFunction(() => /^https:\/\/(chatgpt\.com|chat\.openai\.com)\/c\/[a-f0-9-]+/i.test(location.href),
@@ -381,6 +390,11 @@ async function main() {
           const afterId = conversationIdFrom(page.url());
           if (!afterId || (item.conversationId && afterId !== item.conversationId))
             throw fail('submission_outcome_uncertain', 'conversation_identity_unknown');
+          // Persist an explicitly observed new identity before waiting for UI hydration.
+          item.conversationId = afterId;
+          item.conversationUrl = 'https://chatgpt.com/c/' + afterId;
+          req.conversationId = afterId;
+          await save();
           const deadline = Date.now() + 180000;
           let acknowledged = false;
           while (Date.now() < deadline) {
@@ -389,9 +403,6 @@ async function main() {
             await sleep(500);
           }
           if (!acknowledged) throw fail('submission_outcome_uncertain', 'user_turn_unverified');
-          item.conversationId = afterId;
-          item.conversationUrl = 'https://chatgpt.com/c/' + afterId;
-          req.conversationId = afterId;
           transition(req, 'submitted');
           await save();
           diagnostic('submitted', { handle: item.handle, requestId: id });

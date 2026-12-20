@@ -16,6 +16,9 @@ def ask(
     close: bool = False,
     max_trials: int = 10,
     delete_chat: bool | None = None,
+    model: str | None = None,
+    effort: str | None = None,
+    selection_failure: str = "error",
 ) -> str:
     """
     Send a prompt to ChatGPT and get a response using the new session-based module.
@@ -31,6 +34,9 @@ def ask(
         close (bool): Close the browser session after the request completes
         max_trials (int): Maximum number of retries on rate limit (default: 10)
         delete_chat (bool | None): Delete a fresh disposable chat after the response by default; False preserves a persistent conversation.
+        model: Exact model label shown in the ChatGPT picker.
+        effort: Exact power level shown in the picker.
+        selection_failure: "error" prevents submission on selection failure, "warn" continues with the current UI selection.
 
     Returns:
         str: The response from ChatGPT
@@ -47,6 +53,9 @@ def ask(
         close=close,
         max_trials=max_trials,
         delete_chat=delete_chat,
+        model=model,
+        effort=effort,
+        selection_failure=selection_failure,
     )
 
 

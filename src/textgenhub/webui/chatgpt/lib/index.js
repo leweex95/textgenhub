@@ -1,6 +1,7 @@
 import puppeteer from 'puppeteer';
 import { NoPageError, LoginRequiredError, SessionInvalidError, ScrapeError, SubmissionUncertainError, ResponseTimeoutError } from './errors.js';
 import { globalLogger } from './logger.js';
+import { clickPersistentSubmit } from './persistent-submit.js';
 
 const CHATGPT_URL = 'https://chatgpt.com';
 const AUTH_API = '/api/auth/session';
@@ -335,7 +336,7 @@ async function getArticleCount(page) {
 
 export { getArticleCount, prepareComposerAndSubmit };
 
-async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed, beforeSubmit = null) {
+async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed, beforeSubmit = null, submitMode = 'enter') {
   const composerSelectors = [
     '[contenteditable="true"]#prompt-textarea',
     '[contenteditable="true"][data-testid="composerInput"]',
@@ -432,7 +433,8 @@ async function prepareComposerAndSubmit(page, prompt, debug, typingSpeed, before
   if (debug) console.log(`[DEBUG] Typed prompt: ${prompt}`);
 
   if (beforeSubmit) await beforeSubmit();
-  await page.keyboard.press('Enter');
+  if (submitMode === 'button') await clickPersistentSubmit(page);
+  else await page.keyboard.press('Enter');
   if (debug) console.log('[DEBUG] Pressed Enter');
 
   await new Promise(resolve => setTimeout(resolve, 2000));

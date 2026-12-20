@@ -14,7 +14,8 @@ class Page {
   async $eval() { return this.profile + '/Default'; }
   async waitForSelector() {}
   async waitForFunction() {}
-  async evaluate() {
+  async evaluate(fn) {
+    if (String(fn).includes('#prompt-textarea')) return this.composer || '';
     const data = read();
     const id = this.address.split('/').at(-1);
     return { url: data.navigateTo || this.address, turns: data.chats[id] || [],
@@ -32,6 +33,7 @@ export async function ensureLoggedIn() {
     throw Object.assign(new Error('Login required'), { name: 'LoginRequiredError' });
 }
 export async function prepareComposerAndSubmit(page, prompt, _debug, _speed, before) {
+  page.composer = prompt;
   await before();
   if (process.env.TGH_TEST_FAULT === 'before-submit') process.exit(76);
   const data = read();

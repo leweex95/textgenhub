@@ -15,9 +15,18 @@ class ChatGPT {
         args.push(config.deleteChat === false ? '--keep-chat' : '--delete-chat');
         if (config.typingSpeed != null) args.push('--typing-speed', String(config.typingSpeed));
         if (config.maxTrials != null) args.push('--max-trials', String(config.maxTrials));
-        const { stdout } = await exec(process.execPath, [
+        if (config.model != null) args.push('--model', config.model);
+        if (config.effort != null) args.push('--effort', config.effort);
+        if (config.selectionFailure != null) args.push('--selection-failure', config.selectionFailure);
+        const { stdout, stderr } = await exec(process.execPath, [
             path.join(__dirname, 'src/textgenhub/webui/chatgpt/chatgpt_cli.js'), ...args
         ], { maxBuffer: 16 * 1024 * 1024 });
+        for (const line of stderr.split(/\r?\n/)) {
+            try {
+                const event = JSON.parse(line);
+                if (event.event === 'model_selection_warning') console.warn(event.message);
+            } catch (_) { /* non-JSON diagnostics */ }
+        }
         for (const line of stdout.trim().split(/\r?\n/).reverse()) {
             try {
                 const result = JSON.parse(line);

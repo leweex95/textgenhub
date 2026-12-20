@@ -14,6 +14,18 @@ const transitions = {
 };
 export const digest = text => createHash('sha256').update(String(text).replace(/\s+/g, ' ').trim()).digest('hex');
 export const renderedPromptDigest = text => digest(String(text).replace(/^ {0,3}(?:`{3,}|~{3,})[^\n]*$/gm, ''));
+// Accept only a rendering transformation whose digest matches the saved prompt.
+export function matchesObservedPrompt(request, text) {
+  const hashes = [request.promptHash, request.renderedPromptHash].filter(Boolean);
+  const normalized = String(text).replace(/\s+/g, ' ').trim();
+  // Long user bubbles may include the UI's trailing Show more button.
+  const control = ' Show more';
+  const withoutControl = normalized.endsWith(control)
+    ? normalized.slice(0, -control.length) : normalized;
+  const unlinked = withoutControl.replace(/\[(https:\/\/[^\s\]]+)\]\(\1\)/g, '$1');
+  return [normalized, withoutControl, unlinked].some(value => hashes.includes(digest(value)) ||
+    (value.endsWith(String.fromCharCode(32, 92)) && hashes.includes(digest(value.slice(0, -2)))));
+}
 export function transition(request, state, now = Date.now()) {
   if (request.state === state) return;
   if (!transitions[request.state]?.includes(state)) throw new Error('Invalid request transition');
@@ -47,7 +59,7 @@ export function inspectTurns(request, snapshot, now = Date.now(), stableMs = 100
     return { state: 'submission_outcome_uncertain', reason: 'history_changed' };
   const added = turns.slice(end);
   const matchesPrompt = t => t.role === 'user' &&
-    [request.promptHash, request.renderedPromptHash].includes(digest(t.text));
+    matchesObservedPrompt(request, t.text);
   const matchingTurns = added.filter(matchesPrompt).length;
   request.observedUserTurnCount = Math.max(request.observedUserTurnCount || 0, matchingTurns);
   if (matchingTurns > 1)
@@ -116,7 +128,7 @@ export function requestHydrated(request, turns) {
   if (end < 0) return false;
   const added = turns.slice(end);
   const last = added.at(-1);
-  return added[0]?.role === 'user' && [request.promptHash, request.renderedPromptHash].includes(digest(added[0].text)) &&
+  return added[0]?.role === 'user' && matchesObservedPrompt(request, added[0].text) &&
     last?.role === 'assistant' && (last.intermediate === true || !!last.text?.trim());
 }
 
@@ -126,7 +138,7 @@ export function submissionObserved(request, snapshot) {
   const end = baselineEnd(request, turns);
   if (end < 0 || turns.length <= end) return false;
   const added = turns.slice(end);
-  return added[0]?.role === 'user' && [request.promptHash, request.renderedPromptHash].includes(digest(added[0].text)) &&
+  return added[0]?.role === 'user' && matchesObservedPrompt(request, added[0].text) &&
     added.filter(t => t.role === 'user').length === 1 && added.some(t => t.role === 'assistant');
 }
 
