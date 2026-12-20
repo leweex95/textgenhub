@@ -247,8 +247,15 @@ async function main() {
         accountLock.releaseIfSafe(); accountLock = null;
       }
     }
-    if (command === 'verify') {
+    if (command === 'verify' || command === 'confirm-unsubmitted') {
       if (!item.conversationId) throw fail('conversation_unavailable', 'conversation_identity_unknown');
+      const checkId = options['request-id'];
+      if (command === 'confirm-unsubmitted') {
+        if (!checkId) throw new Error('Request ID is required');
+        const recorded = Object.values(registry.conversations).some(c => c.conversationId === item.conversationId &&
+          Object.hasOwn(c.requests || {}, checkId));
+        if (recorded) return { confirmedUnsubmitted: false };
+      }
       const session = getSession(item.session);
       accountLock = await takeLock(registryPath + '.account.' + accountIdentity(session) + '.lock');
       browserLock = await takeLock(sessionsPath + '.' + (session.debugPort || 9222) + '.lock');
@@ -256,7 +263,13 @@ async function main() {
         ({ browser } = await connected(session));
         await verifyProfile(browser, session);
         const page = await openPage(browser, item, false);
-        await snapshot(page, item);
+        const dom = command === 'confirm-unsubmitted' ? await stableBaseline(page, item) : await snapshot(page, item);
+        if (command === 'confirm-unsubmitted') {
+          const prompt = fs.readFileSync(0, 'utf8');
+          if (!prompt.trim()) throw new Error('Prompt is required');
+          const hashes = [digest(prompt), renderedPromptDigest(prompt)];
+          return { confirmedUnsubmitted: !dom.turns.some(t => t.role === 'user' && hashes.includes(digest(t.text))) };
+        }
         const visibleConversationIds = Object.hasOwn(options, 'include-visible')
           ? [...new Set((await browser.pages()).map(p => conversationIdFrom(p.url())).filter(Boolean))] : undefined;
         return { handle, conversationId: item.conversationId, verified: true, visibleConversationIds };

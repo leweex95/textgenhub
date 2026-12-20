@@ -76,6 +76,11 @@ class Conversation:
             raise ValueError("prompt and request_id are required")
         return _run("submit", "--handle", self.handle, "--request-id", request_id, stdin=prompt)
 
+    def confirm_unsubmitted(self, prompt: str, request_id: str) -> bool:
+        """Check the exact conversation and journal before retrying an unrecorded submission."""
+        result = _run("confirm-unsubmitted", "--handle", self.handle, "--request-id", request_id, stdin=prompt)
+        return result.get("confirmedUnsubmitted") is True
+
     def status(self, request_id: str, *, stable_seconds: float = 10,
                stall_seconds: float = 120, operation_timeout: float | None = None) -> dict[str, Any]:
         """Inspect the exact conversation and reconcile the saved request."""

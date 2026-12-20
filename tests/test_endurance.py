@@ -193,6 +193,52 @@ def test_lost_acknowledgement_is_reconciled_without_replay(tmp_path):
     assert data["metrics"]["interruptionsRecovered"] == 2
 
 
+def test_retry_requires_live_absence_confirmation(tmp_path):
+    import time
+
+    attempts, confirmed = {}, []
+
+    class Fake:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def confirm_unsubmitted(self, prompt, rid):
+            confirmed.append(self.handle)
+            return True
+
+        def verify(self, **kwargs):
+            return dict(verified=True, conversationId=self.handle, visibleConversationIds=["a", "b"])
+
+        def wait(self, rid, **kwargs):
+            return dict(state="completed", conversationId=self.handle)
+
+        def retrieve(self, rid):
+            return "TGH-" + rid
+
+        @staticmethod
+        def list():
+            return dict(conversations=[dict(handle=h, requests=[dict(requestId=r, observedUserTurnCount=1)])
+                                       for h, (r, _) in attempts.items()])
+
+    async def send(handle, rid, *args):
+        prior = attempts.get(handle, (rid, 0))[1]
+        attempts[handle] = (rid, prior + 1)
+        if not prior:
+            raise e.ConversationError("service_unavailable", "before submission")
+        return dict(conversationId=handle)
+
+    async def no_delay(_):
+        pass
+
+    data = dict(started=time.time(), duration=0.1, interval=900, session=0, metrics=e.metrics(), coverageGaps=[],
+                faultTypes=["client"], conversations=[dict(handle=h, id=h, requests=[]) for h in ("a", "b")])
+    with patch.object(e, "Conversation", Fake), patch.object(e, "submit", send), patch.object(e.asyncio, "sleep", no_delay):
+        asyncio.run(e.run(tmp_path / "checkpoint.json", data))
+    assert sorted(confirmed) == ["a", "b"]
+    assert all(count == 2 for _, count in attempts.values())
+    assert data["metrics"]["retrievalSucceeded"] == 2
+
+
 def test_resume_reconciles_without_resubmitting(tmp_path):
     checks = []
 

@@ -289,10 +289,23 @@ async def run(path, data, browser_interrupt=False):
 
         async def send(c, r):
             acknowledged = True
+            prompt = "Reply with exactly this text, without formatting: " + r["expected"]
             try:
-                reply = await submit(c["handle"], r["id"],
-                                     "Reply with exactly this text, without formatting: " + r["expected"],
-                                     r["interrupted"])
+                for attempt in range(3):
+                    try:
+                        reply = await submit(c["handle"], r["id"], prompt, r["interrupted"])
+                        break
+                    except ConversationError as exc:
+                        if (r["interrupted"] or attempt == 2 or exc.state not in
+                                ("service_unavailable", "submission_outcome_uncertain")):
+                            raise
+                        confirmed = await asyncio.to_thread(Conversation(c["handle"]).confirm_unsubmitted, prompt, r["id"])
+                        if not confirmed:
+                            raise
+                        r.setdefault("faults", []).append("pre_submission")
+                        m["interruptionsDetected"] += 1
+                        persist()
+                        await asyncio.sleep(2 ** (attempt + 1))
             except (ConversationError, RuntimeError, asyncio.TimeoutError):
                 acknowledged = False
                 # The acknowledgement may have been lost after the provider accepted

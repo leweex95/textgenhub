@@ -95,6 +95,16 @@ describe('Combined persistent transport boundaries', function () {
     assert.equal(read().submissions, 0);
   });
 
+  it('confirms an unrecorded request only against the exact addressed transcript', () => {
+    const check = id => ['confirm-unsubmitted', '--handle', handles[0], '--request-id', id];
+    assert.equal(ok(check('r1'), 'first').confirmedUnsubmitted, true);
+    ok(submit(handles[0], 'r1'), 'first');
+    assert.equal(ok(check('r1'), 'different').confirmedUnsubmitted, false);
+    assert.equal(ok(check('r2'), 'first').confirmedUnsubmitted, false);
+    assert.equal(ok(check('r2'), 'different').confirmedUnsubmitted, true);
+    assert.equal(read().submissions, 1);
+  });
+
   it('recovers a newly created conversation only with its exact original prompt and identity', () => {
     const handle = ok(['create', '--session', '0']).handle;
     const id = '21234567-89ab-cdef-0123-456789abcdef';
