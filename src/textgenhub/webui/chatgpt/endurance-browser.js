@@ -1,7 +1,7 @@
 import puppeteer from 'puppeteer';
 import fs from 'node:fs';
 import path from 'node:path';
-import { acquireAttemptLock } from './lib/attempt-lock.js';
+import { acquireQualificationLock } from './lib/qualification-browser-lock.js';
 
 // Qualification only. The caller must confirm that this is a dedicated profile.
 async function closeDedicatedBrowser() {
@@ -12,7 +12,8 @@ async function closeDedicatedBrowser() {
   const session = JSON.parse(fs.readFileSync(file, 'utf8')).sessions.find(s => s.index === index);
   if (!session?.userDataDir) throw new Error('Configured profile required');
   const port = session.debugPort || 9222;
-  const lock = acquireAttemptLock(file + '.' + port + '.lock');
+  const registry = process.env.TEXTGENHUB_CONVERSATIONS || path.join(path.dirname(file), 'conversations.json');
+  const lock = await acquireQualificationLock(file + '.' + port + '.lock', registry);
   let browser, diagnostic;
   try {
     browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:' + port });
@@ -29,4 +30,7 @@ async function closeDedicatedBrowser() {
     lock.releaseIfSafe();
   }
 }
-closeDedicatedBrowser().catch(() => { console.error('Dedicated browser interruption failed'); process.exitCode = 1; });
+closeDedicatedBrowser().catch(error => {
+  const reason = error.message === 'browser_lock_busy_or_unowned' ? 'browser_lock_busy_or_unowned' : 'browser_interruption_failed';
+  console.error(JSON.stringify({ state: 'interruption_failed', reason })); process.exitCode = 1;
+});
