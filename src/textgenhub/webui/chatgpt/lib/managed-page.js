@@ -17,3 +17,8 @@ export async function closeOtherPages(browser, page) {
     if (other !== page) await other.close();
   }
 }
+
+// A fresh document prevents a stale editor model from submitting an old draft.
+export function requiresConversationNavigation(currentId, targetId, submitting) {
+  return !!targetId && (submitting || currentId !== targetId);
+}

@@ -14,7 +14,7 @@ import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prep
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
 import { prepareRequest, transition, inspectTurns, turnBaseline, historyEvidence, historyBaseline, anchoredSnapshot, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated, baselineEnd, matchesObservedPrompt } from './lib/request-lifecycle.js';
 import { accountIdentity, restrictionFor, recordRestriction } from './lib/account-restrictions.js';
-import { managedPage, closeOtherPages } from './lib/managed-page.js';
+import { managedPage, closeOtherPages, requiresConversationNavigation } from './lib/managed-page.js';
 
 // The persistent interface emits its own content-free diagnostics.
 globalLogger.log = () => {};
@@ -104,10 +104,10 @@ function result(handle, requestId, item, state, extra = {}) {
 function fail(state, reason) {
   return Object.assign(new Error(reason), { state });
 }
-async function openPage(browser, item, fresh) {
+async function openPage(browser, item, fresh, reloadForSubmission = false) {
   const page = await managedPage(browser, item.conversationId, conversationIdFrom);
   if (item.conversationId) {
-    if (conversationIdFrom(page.url()) !== item.conversationId) {
+    if (requiresConversationNavigation(conversationIdFrom(page.url()), item.conversationId, reloadForSubmission)) {
       const response = await page.goto('https://chatgpt.com/c/' + item.conversationId, { waitUntil: 'domcontentloaded', timeout: 30000 });
       if (response?.status() >= 500) throw fail('service_unavailable', 'service_error');
       if (response?.status() === 404 || response?.status() === 410) throw fail('conversation_unavailable', 'conversation_not_found');
@@ -345,7 +345,7 @@ async function main() {
         phase = 'profile';
         await runBrowserOperation('profile_verification', () => verifyProfile(browser, session));
         phase = 'open';
-        const page = await runBrowserOperation('conversation_navigation', () => openPage(browser, item, command === 'submit' && !item.conversationId));
+        const page = await runBrowserOperation('conversation_navigation', () => openPage(browser, item, command === 'submit' && !item.conversationId, command === 'submit'));
         phase = 'observe';
         if (command === 'submit') {
           phase = 'baseline';

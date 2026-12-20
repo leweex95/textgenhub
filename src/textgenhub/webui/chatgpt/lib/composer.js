@@ -26,4 +26,6 @@ export async function replaceComposerText(page, selector, prompt) {
     return !!el && !(el.innerText || el.value || '').trim();
   }, { timeout: 5000 }, selector);
   await page.keyboard.sendCharacter(prompt);
+  // Allow the editor's input handler to commit its state before clicking Send.
+  await new Promise(resolve => setTimeout(resolve, 500));
 }
