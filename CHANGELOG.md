@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.4 - 2026-12-20
+
+- Verify persistent composer content and click the enabled Send control once.
+- Preserve uncertain outcomes for reconciliation after a lost acknowledgement.
+
 ## 3.3.3 - 2026-12-20
 
 - Accept the plain Show more control variant when verifying a saved prompt.
