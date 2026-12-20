@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { composerSelectors, readComposerText } from './lib/composer.js';
 import { runBrowserOperation, safeOperationDiagnostic } from './lib/browser-operation.js';
 import { readConversationDom } from './lib/conversation-dom.js';
+import { stableSnapshot } from './lib/snapshot-stability.js';
 import { globalLogger } from './lib/logger.js';
 import { diagnostic, registrySummary } from './lib/conversation-health.js';
 import { acquireAttemptLock, inspectAttemptLock, reconcileAttemptLock, reconcilePersistentLock, reconcileRegisteredPersistentLock } from './lib/attempt-lock.js';
@@ -125,18 +126,12 @@ async function openPage(browser, item, fresh) {
 // A loaded transcript can still be hydrating its code blocks or agent turns.
 // Capture the submission baseline only after the terminal transcript is stable.
 async function stableBaseline(page, item) {
-  const deadline = Date.now() + 15000;
-  let previous = null;
-  while (Date.now() < deadline) {
-    const dom = await snapshot(page, item);
-    if (dom.problem || dom.generating) throw fail(dom.problem || 'submission_outcome_uncertain', 'previous_generation_active');
-    const last = dom.turns.at(-1);
-    const signature = JSON.stringify(turnBaseline(dom));
-    if ((!last || (last.role === 'assistant' && last.finished === true)) && signature === previous) return dom;
-    previous = signature;
-    await sleep(1000);
-  }
-  throw fail('submission_outcome_uncertain', 'transcript_not_stable');
+  const dom = await stableSnapshot(() => snapshot(page, item), { requireTurns: !!item.conversationId });
+  if (dom.problem || dom.generating) return dom;
+  const last = dom.turns.at(-1);
+  if (last && (last.role !== 'assistant' || last.finished !== true))
+    throw fail('submission_outcome_uncertain', 'previous_generation_active');
+  return dom;
 }
 // After a browser restart the transcript can render incrementally. Wait for the
 // saved prefix and addressed user turn before classifying a changed history.

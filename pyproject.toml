@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "textgenhub"
-version = "3.3.5"
+version = "3.3.6"
 description = "My personal LLM hub to connect to web-based LLMs"
 readme = "README.md"
 authors = ["Levente Csibi <csibi.levente14@gmail.com>"]
