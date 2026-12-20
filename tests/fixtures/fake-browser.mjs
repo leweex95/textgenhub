@@ -15,6 +15,7 @@ class Page {
   async waitForSelector() {}
   async waitForFunction() {}
   async evaluate(fn) {
+    if (fn.name === 'readChatOpenBlock') return read().chatBlock || null;
     if (fn.name === 'readComposerText' || String(fn).includes('#prompt-textarea')) return this.composer || '';
     const data = read();
     const id = this.address.split('/').at(-1);

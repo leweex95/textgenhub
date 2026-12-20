@@ -47,6 +47,15 @@ describe('ChatGPT transcript DOM variants', function () {
     assert.ok(text.includes(String.raw`one\\\|two`), text);
   });
 
+  it('detects the chat-open refusal and its retry time outside the transcript', async () => {
+    const { readChatOpenBlock } = await import('../src/textgenhub/webui/chatgpt/lib/chat-open-block.js');
+    await page.setContent('<main><div><p>We couldn’t open this chat.</p><span>Try again at 9:43:29 PM.</span></div></main>');
+    assert.deepEqual(await page.evaluate(readChatOpenBlock), { retryTime: '9:43:29 PM' });
+    await page.setContent("<main><div>We couldn't open this chat</div><button>Try again</button></main>");
+    assert.deepEqual(await page.evaluate(readChatOpenBlock), { retryTime: null });
+    await page.setContent('<main><div data-transcript-key><p>We couldn’t open this chat</p></div></main>');
+    assert.equal(await page.evaluate(readChatOpenBlock), null);
+  });
   it('fails closed on missing response containers and supports legacy markup', async () => {
     await page.setContent('<main><div data-transcript-key><h4 data-conversation-role="assistant">ChatGPT</h4></div></main>');
     assert.equal((await page.evaluate(readConversationDom)).turns[0].role, 'unknown');

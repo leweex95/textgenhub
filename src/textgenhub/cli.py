@@ -330,6 +330,9 @@ def main():
     clear_restriction = conversation_subparsers.add_parser("clear-restriction", help="Clear a restriction after confirming provider availability")
     clear_restriction.add_argument("--session", type=int, default=0)
     clear_restriction.add_argument("--confirm-provider-available", action="store_true", required=True)
+    clear_chat = conversation_subparsers.add_parser("clear-chat-block", help="Clear a chat hold after confirming availability")
+    clear_chat.add_argument("--handle", required=True)
+    clear_chat.add_argument("--confirm-chat-available", action="store_true", required=True)
     create_conversation = conversation_subparsers.add_parser("create", help="Create a persistent conversation handle")
     create_conversation.add_argument("--session", type=int, default=0)
     attach_conversation = conversation_subparsers.add_parser("attach", help="Attach to a ChatGPT conversation URL or UUID")
@@ -482,6 +485,8 @@ def main():
                 print(json.dumps(getattr(Conversation, args.conversation_action)()))
             elif args.conversation_action == "clear-restriction":
                 print(json.dumps(Conversation.clear_restriction(session=args.session, provider_available=args.confirm_provider_available)))
+            elif args.conversation_action == "clear-chat-block":
+                print(json.dumps(Conversation(args.handle).clear_chat_block(chat_available=args.confirm_chat_available)))
             elif args.conversation_action == "create":
                 client = Conversation.create(session=args.session)
                 print(json.dumps({"handle": client.handle}))

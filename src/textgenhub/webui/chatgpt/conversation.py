@@ -18,12 +18,13 @@ from ... import _ensure_node_deps
 class ConversationError(RuntimeError):
     """A persistent conversation operation failed with a machine-readable state."""
 
-    def __init__(self, state: str, message: str, *, operation: str = 'unknown', error_kind: str = 'Error', reason: str = 'unspecified'):
+    def __init__(self, state: str, message: str, *, operation: str = 'unknown', error_kind: str = 'Error', reason: str = 'unspecified', retry_at: int | None = None):
         super().__init__(message)
         self.state = state
         self.operation = operation
         self.error_kind = error_kind
         self.reason = reason
+        self.retry_at = retry_at
 
 
 class Conversation:
@@ -72,6 +73,12 @@ class Conversation:
         if not provider_available:
             raise ValueError("Confirm provider availability before clearing a restriction")
         return _run("restriction-clear", "--session", str(session), "--confirm-provider-available")
+
+    def clear_chat_block(self, *, chat_available: bool = False) -> dict[str, Any]:
+        """Clear a provider chat hold after independently confirming availability."""
+        if not chat_available:
+            raise ValueError("Confirm chat availability before clearing a hold")
+        return _run("chat-block-clear", "--handle", self.handle, "--confirm-chat-available")
 
     def submit(self, prompt: str, request_id: str) -> dict[str, Any]:
         """Submit once and return immediately; response retrieval is separate."""
@@ -122,6 +129,8 @@ class Conversation:
             state = status["state"]
             if status.get("reason") == "browser_lock_unowned":
                 return status  # An unowned uncertain submission requires explicit disposition.
+            if status.get("reason") == "provider_chat_open_block" and status.get("requiresConfirmation"):
+                return status
             if status.get("reason") == "operation_lock_busy":
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -192,7 +201,7 @@ def _run(*args: str, stdin: str | None = None, timeout_seconds: float | None = N
         except (ValueError, IndexError):
             error = {}
         raise ConversationError(error.get("state", "failed"), error.get("error", "Persistent ChatGPT operation failed"),
-                                operation=error.get("operation", "unknown"), error_kind=error.get("errorKind", "Error"), reason=error.get("reason", "unspecified"))
+                                operation=error.get("operation", "unknown"), error_kind=error.get("errorKind", "Error"), reason=error.get("reason", "unspecified"), retry_at=error.get("retryAt"))
     try:
         return json.loads(result.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

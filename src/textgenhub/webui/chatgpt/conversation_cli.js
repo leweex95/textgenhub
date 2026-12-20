@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { composerSelectors, readComposerText } from './lib/composer.js';
 import { runBrowserOperation, safeOperationDiagnostic } from './lib/browser-operation.js';
 import { readConversationDom } from './lib/conversation-dom.js';
+import { readChatOpenBlock, chatBlockHold, activeChatHold } from './lib/chat-open-block.js';
 import { stableSnapshot } from './lib/snapshot-stability.js';
 import { globalLogger } from './lib/logger.js';
 import { registeredBrowserOwners } from './lib/provider-lock-owners.js';
@@ -92,6 +93,8 @@ async function verifyProfile(browser, session) {
   } finally { await diagnostic.close().catch(() => {}); }
 }
 async function snapshot(page, item) {
+  const block = await runBrowserOperation('dom_snapshot', () => page.evaluate(readChatOpenBlock));
+  if (block) throw Object.assign(fail('conversation_unavailable', 'provider_chat_open_block'), { block });
   const dom = await runBrowserOperation('dom_snapshot', () => page.evaluate(readConversationDom));
   if (!snapshotMatchesIdentity(item, dom.url)) throw fail('conversation_unavailable', 'identity_mismatch');
   return dom;
@@ -113,8 +116,16 @@ async function openPage(browser, item, fresh, reloadForSubmission = false) {
       if (response?.status() === 404 || response?.status() === 410) throw fail('conversation_unavailable', 'conversation_not_found');
     }
     await ensureLoggedIn(page);
+    const block = await page.evaluate(readChatOpenBlock);
+    if (block) throw Object.assign(fail('conversation_unavailable', 'provider_chat_open_block'), { block });
     if (conversationIdFrom(page.url()) !== item.conversationId) throw fail('conversation_unavailable', 'identity_mismatch');
-    await page.waitForSelector('main [data-message-author-role], main [data-conversation-role]', { timeout: 60000 });
+    try {
+      await page.waitForSelector('main [data-message-author-role], main [data-conversation-role]', { timeout: 60000 });
+    } catch (error) {
+      const delayedBlock = await page.evaluate(readChatOpenBlock);
+      if (delayedBlock) throw Object.assign(fail('conversation_unavailable', 'provider_chat_open_block'), { block: delayedBlock });
+      throw error;
+    }
   } else {
     if (!fresh) throw fail('submission_outcome_uncertain', 'conversation_identity_unknown');
     await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -209,6 +220,44 @@ async function main() {
       latest.conversations[handle] = item;
       writeRegistry(latest);
     });
+    // Persist the provider's refusal across processes. A timed hold permits a
+    // fresh identity-verified check after expiry; an untimed hold needs clearance.
+    const currentChatHold = () => item.chatBlockHold || (item.conversationId && Object.values(registry.conversations)
+      .find(c => c.conversationId === item.conversationId && activeChatHold(c.chatBlockHold))?.chatBlockHold);
+    const setChatHold = async hold => transaction(latest => {
+      for (const c of Object.values(latest.conversations)) {
+        if (c.handle !== handle && (!item.conversationId || c.conversationId !== item.conversationId)) continue;
+        if (hold) c.chatBlockHold = hold; else delete c.chatBlockHold;
+      }
+      if (hold) item.chatBlockHold = hold; else delete item.chatBlockHold;
+      writeRegistry(latest);
+    });
+    const checkChatHold = () => {
+      const hold = activeChatHold(currentChatHold());
+      if (hold) throw Object.assign(fail(hold.state, hold.reason), { hold });
+    };
+    const openVerifiedPage = async (...args) => {
+      checkChatHold();
+      try {
+        const page = await openPage(...args);
+        if (currentChatHold()) await setChatHold(null);
+        return page;
+      } catch (error) {
+        if (error.block) {
+          const hold = chatBlockHold(error.block);
+          await setChatHold(hold);
+          error.hold = activeChatHold(hold);
+        }
+        throw error;
+      }
+    };
+    if (command === 'chat-block-clear') {
+      if (!Object.hasOwn(options, 'confirm-chat-available')) throw new Error('Chat availability confirmation required');
+      if (activeChatHold(currentChatHold())?.retryAt)
+        throw fail('conversation_unavailable', 'provider_retry_time_not_reached');
+      await setChatHold(null);
+      return { handle, cleared: true };
+    }
     if (command === 'recover-created') {
       // Explicit operator-supplied identity for an interrupted first submission.
       // The original prompt must match the durable hash and the sole remote turn.
@@ -231,7 +280,7 @@ async function main() {
         ({ browser } = await connected(session));
         await verifyProfile(browser, session);
         const addressed = { ...item, conversationId: candidate };
-        const page = await openPage(browser, addressed, false);
+        const page = await openVerifiedPage(browser, addressed, false);
         const dom = await snapshot(page, addressed);
         if (dom.turns.filter(t => t.role === 'user').length !== 1 || dom.turns[0]?.role !== 'user' ||
             digest(dom.turns[0].text) !== renderedPromptDigest(prompt))
@@ -258,6 +307,7 @@ async function main() {
           Object.hasOwn(c.requests || {}, checkId));
         if (recorded) return { confirmedUnsubmitted: false };
       }
+      checkChatHold();
       const session = getSession(item.session);
       accountLock = await takeLock(registryPath + '.account.' + accountIdentity(session) + '.lock');
       browserLock = await takeLock(sessionsPath + '.' + (session.debugPort || 9222) + '.lock');
@@ -266,7 +316,7 @@ async function main() {
         await runBrowserOperation('profile_verification', () => verifyProfile(browser, session));
         // A suspended tab can retain its URL while its renderer is unusable.
         const page = await recoverSuspendedNavigation(force =>
-          runBrowserOperation('conversation_navigation', () => openPage(browser, item, false, force)));
+          runBrowserOperation('conversation_navigation', () => openVerifiedPage(browser, item, false, force)));
         const dom = command === 'confirm-unsubmitted' ? await stableBaseline(page, item) : await snapshot(page, item);
         if (command === 'confirm-unsubmitted') {
           const prompt = fs.readFileSync(0, 'utf8');
@@ -278,6 +328,11 @@ async function main() {
           ? [...new Set((await browser.pages()).map(p => conversationIdFrom(p.url())).filter(Boolean))] : undefined;
         return { handle, conversationId: item.conversationId, verified: true, visibleConversationIds };
       } catch (error) {
+        if (error.block && !error.hold) {
+          const hold = chatBlockHold(error.block);
+          await setChatHold(hold);
+          error.hold = activeChatHold(hold);
+        }
         if (error.state) throw error;
         if (classifyProblem(error) === 'authentication_required') throw fail('authentication_required', 'authentication');
         const diagnostic = safeOperationDiagnostic(error);
@@ -317,6 +372,11 @@ async function main() {
       if (!item.conversationId || (req.conversationId && req.conversationId !== item.conversationId))
         return result(handle, id, item, 'submission_outcome_uncertain', { reason: 'conversation_identity_unknown' });
     }
+    const hold = activeChatHold(currentChatHold());
+    if (hold) {
+      if (command === 'submit') throw Object.assign(fail(hold.state, hold.reason), { hold });
+      return result(handle, id, item, hold.state, hold);
+    }
     const session = getSession(item.session);
     const accountKey = accountIdentity(session);
     const lockPath = sessionsPath + '.' + (session.debugPort || 9222) + '.lock';
@@ -349,7 +409,7 @@ async function main() {
         await runBrowserOperation('profile_verification', () => verifyProfile(browser, session));
         phase = 'open';
         const navigate = force => runBrowserOperation('conversation_navigation', () =>
-          openPage(browser, item, command === 'submit' && !item.conversationId, force || command === 'submit'));
+          openVerifiedPage(browser, item, command === 'submit' && !item.conversationId, force || command === 'submit'));
         const page = command === 'submit' ? await navigate(true) : await recoverSuspendedNavigation(navigate);
         phase = 'observe';
         if (command === 'submit') {
@@ -446,7 +506,17 @@ async function main() {
         if (command === 'retrieve') return result(handle, id, item, observation.state, { ...observation, ready: false });
         return result(handle, id, item, observation.state, observation);
       } catch (error) {
+        if (error.block && !error.hold) {
+          const hold = chatBlockHold(error.block);
+          await setChatHold(hold);
+          error.hold = activeChatHold(hold);
+        }
         const state = error.state || classifyProblem(error);
+        if (error.hold) {
+          if (command === 'submit') throw error;
+          if (req && req.state !== 'failed') { observeState(req, error.hold); await save(); }
+          return result(handle, id, item, state, error.hold);
+        }
         // The click is reachable only after the durable uncertainty transition.
         // A still-prepared request therefore never reached the submit boundary.
         if (command === 'submit' && req?.state === 'prepared') {
@@ -499,6 +569,6 @@ async function main() {
   }
 }
 main().then(value => console.log(JSON.stringify(value))).catch(error => {
-  console.error(JSON.stringify({ error: error.operation ? 'browser_operation_interrupted' : error.message, state: error.state || 'failed', ...safeOperationDiagnostic(error) }));
+  console.error(JSON.stringify({ error: error.operation ? 'browser_operation_interrupted' : error.message, state: error.state || 'failed', ...safeOperationDiagnostic(error), ...(error.hold || {}) }));
   process.exitCode = 1;
 });

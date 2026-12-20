@@ -46,6 +46,61 @@ describe('Combined persistent transport boundaries', function () {
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+  it('persists an untimed provider refusal across restarts and aliases without submitting', () => {
+    const alias = ok(['attach', '--id', ids[0]]).handle;
+    write({ ...read(), chatBlock: { retryTime: null } });
+    const first = run(submit(handles[0], 'r1'), 'first');
+    assert.notEqual(first.status, 0);
+    const error = JSON.parse(first.stderr.trim().split('\n').at(-1));
+    assert.equal(error.reason, 'provider_chat_open_block');
+    assert.equal(error.requiresConfirmation, true);
+    write({ ...read(), chatBlock: null });
+    const blocked = run(submit(alias, 'r2'), 'second');
+    assert.equal(JSON.parse(blocked.stderr.trim().split('\n').at(-1)).reason, 'provider_chat_open_block');
+    assert.equal(read().submissions, 0);
+    assert.notEqual(run(['chat-block-clear', '--handle', alias]).status, 0);
+    assert.equal(ok(['chat-block-clear', '--handle', alias, '--confirm-chat-available']).cleared, true);
+    assert.equal(ok(submit(handles[0], 'r3'), 'third').state, 'submitted');
+    assert.equal(read().submissions, 1);
+  });
+
+  it('holds monitoring without replay and preserves the outstanding request', () => {
+    ok(submit(handles[0], 'r1'), 'first');
+    write({ ...read(), chatBlock: { retryTime: null } });
+    const blocked = ok(status(handles[0], 'r1'));
+    assert.equal(blocked.state, 'conversation_unavailable');
+    assert.equal(blocked.reason, 'provider_chat_open_block');
+    assert.equal(blocked.requiresConfirmation, true);
+    const saved = JSON.parse(fs.readFileSync(registry)).conversations[handles[0]].requests.r1;
+    assert.equal(saved.state, 'submitted');
+    write({ ...read(), chatBlock: null });
+    assert.equal(ok(status(handles[0], 'r1')).reason, 'provider_chat_open_block');
+    ok(['chat-block-clear', '--handle', handles[0], '--confirm-chat-available']);
+    assert.equal(ok(status(handles[0], 'r1')).state, 'completed');
+    assert.equal(read().submissions, 1);
+  });
+
+  it('honors provider retry times without opening the chat again', async () => {
+    const { chatBlockHold, activeChatHold } = await import('../src/textgenhub/webui/chatgpt/lib/chat-open-block.js');
+    const now = new Date(2026, 0, 1, 21, 40, 0).getTime();
+    const hold = chatBlockHold({ retryTime: '9:43:29 PM' }, now);
+    assert.equal(hold.retryAt, new Date(2026, 0, 1, 21, 43, 29).getTime());
+    assert.equal(activeChatHold(hold, now).retryAfterMs, 209000);
+    assert.equal(activeChatHold(hold, hold.retryAt), null);
+    assert.equal(activeChatHold(chatBlockHold({ retryTime: 'invalid' }, now), now).requiresConfirmation, true);
+    assert.equal(new Date(chatBlockHold({ retryTime: '9:00 PM' }, now).retryAt).getDate(), 2);
+    write({ ...read(), chatBlock: { retryTime: '23:59' } });
+    // Use a future local time independent of the current test time.
+    const future = new Date(Date.now() + 120000);
+    const time = String(future.getHours()).padStart(2, '0') + ':' + String(future.getMinutes()).padStart(2, '0') + ':' + String(future.getSeconds()).padStart(2, '0');
+    write({ ...read(), chatBlock: { retryTime: time } });
+    assert.notEqual(run(submit(handles[0], 'r1'), 'first').status, 0);
+    write({ ...read(), chatBlock: null });
+    assert.notEqual(run(['chat-block-clear', '--handle', handles[0], '--confirm-chat-available']).status, 0);
+    assert.notEqual(run(submit(handles[0], 'r2'), 'second').status, 0);
+    assert.equal(read().submissions, 0);
+  });
+
   it('reconciles an actual process death after remote submit without replay or contamination', () => {
     const child = run(submit(handles[0], 'r1'), 'first', 'after-submit');
     assert.equal(child.status, 77, child.stderr);

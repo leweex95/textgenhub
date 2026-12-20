@@ -148,8 +148,8 @@ live acceptance remain pending until their respective Windows checks pass.
 On 2026-12-18, the PR head passed 25 JavaScript tests and 37 Python tests
 on Windows. Python required disabling incompatible auto-loaded pytest plugins.
 The configured Chrome 159 session was launched for a fresh test submission.
-The T1 command returned “ChatGPT did not assign a conversation URL after
-submission.” The request was retained as uncertain and its browser lock
+The T1 command returned Ă˘â‚¬Ĺ›ChatGPT did not assign a conversation URL after
+submission.Ă˘â‚¬ĹĄ The request was retained as uncertain and its browser lock
 was preserved. The exact test turn could not be verified in the browser.
 The existing-conversation acceptance script therefore remains unverified.
 No replay or lock abandonment was performed.
@@ -164,3 +164,25 @@ fix supports the observed role-bound transcript markers. With that fix, the
 Windows persistent-conversation script passed on the test conversation, and the
 Windows recovery script passed its caller-crash and interrupted-delivery checks.
 Browser interruption and overnight qualification remain pending.
+
+## Chat-open refusal
+
+When ChatGPT displays â€śWe couldn't open this chatâ€ť, TextGenHub records a
+hold for that exact conversation, including its other local handles. It does
+not submit, reload or switch chats while the hold is active. Status and
+retrieval can still return a response already saved locally.
+
+If the UI supplies a local retry time, operations remain blocked until the
+next occurrence of that time. A subsequent operation must verify the original
+conversation before submitting. If no time is supplied, the hold requires
+operator confirmation. Inspect the provider UI independently and only after
+the chat is available run:
+
+```powershell
+textgenhub conversation clear-chat-block --handle HANDLE --confirm-chat-available
+```
+
+The Python equivalent is `conversation.clear_chat_block(chat_available=True)`.
+Clearance does not replay a request. Reconcile any uncertain submission first.
+A timed hold cannot be cleared before its recorded retry time. The UI does
+not expose a date or timezone, so the local browser host clock is used.
