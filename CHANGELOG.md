@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.5 - 2026-12-20
+
+- Align persistent composer selection and verification with the current ChatGPT textbox and Send control.
+- Use browser input for the persistent editor and record uncertainty immediately before clicking Send.
+- Expose content-free browser operation diagnostics in errors and Python exceptions.
+
 ## 3.3.4 - 2026-12-20
 
 - Verify persistent composer content and click the enabled Send control once.
