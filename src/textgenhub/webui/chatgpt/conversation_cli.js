@@ -14,7 +14,7 @@ import { connectToExistingChrome, launchControlledChromium, ensureLoggedIn, prep
 import { conversationIdFrom, createHandle, attachHandle, assertIdentity, snapshotMatchesIdentity } from './lib/conversation-store.js';
 import { prepareRequest, transition, inspectTurns, turnBaseline, historyEvidence, historyBaseline, anchoredSnapshot, classifyProblem, recordOutage, retryDelay, duration, applyObservation, observeState, digest, renderedPromptDigest, submissionObserved, requestHydrated, baselineEnd, matchesObservedPrompt } from './lib/request-lifecycle.js';
 import { accountIdentity, restrictionFor, recordRestriction } from './lib/account-restrictions.js';
-import { managedPage, closeOtherPages, requiresConversationNavigation } from './lib/managed-page.js';
+import { managedPage, closeOtherPages, requiresConversationNavigation, recoverSuspendedNavigation } from './lib/managed-page.js';
 
 // The persistent interface emits its own content-free diagnostics.
 globalLogger.log = () => {};
@@ -262,9 +262,11 @@ async function main() {
       accountLock = await takeLock(registryPath + '.account.' + accountIdentity(session) + '.lock');
       browserLock = await takeLock(sessionsPath + '.' + (session.debugPort || 9222) + '.lock');
       try {
-        ({ browser } = await connected(session));
-        await verifyProfile(browser, session);
-        const page = await openPage(browser, item, false);
+        ({ browser } = await runBrowserOperation('browser_connection', () => connected(session)));
+        await runBrowserOperation('profile_verification', () => verifyProfile(browser, session));
+        // A suspended tab can retain its URL while its renderer is unusable.
+        const page = await recoverSuspendedNavigation(force =>
+          runBrowserOperation('conversation_navigation', () => openPage(browser, item, false, force)));
         const dom = command === 'confirm-unsubmitted' ? await stableBaseline(page, item) : await snapshot(page, item);
         if (command === 'confirm-unsubmitted') {
           const prompt = fs.readFileSync(0, 'utf8');
@@ -278,7 +280,8 @@ async function main() {
       } catch (error) {
         if (error.state) throw error;
         if (classifyProblem(error) === 'authentication_required') throw fail('authentication_required', 'authentication');
-        throw fail('service_unavailable', 'browser_verification_interrupted');
+        const diagnostic = safeOperationDiagnostic(error);
+        throw Object.assign(fail('service_unavailable', 'browser_verification_interrupted'), diagnostic);
       } finally {
         if (browser) { await browser.disconnect().catch(() => {}); browser = null; }
         browserLock.releaseIfSafe(); browserLock = null;

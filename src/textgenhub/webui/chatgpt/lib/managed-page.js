@@ -22,3 +22,11 @@ export async function closeOtherPages(browser, page) {
 export function requiresConversationNavigation(currentId, targetId, submitting) {
   return !!targetId && (submitting || currentId !== targetId);
 }
+
+export async function recoverSuspendedNavigation(open) {
+  try { return await open(false); }
+  catch (error) {
+    if (error.state) throw error;
+    return await open(true);
+  }
+}

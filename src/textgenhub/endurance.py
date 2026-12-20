@@ -161,13 +161,22 @@ async def run(path, data, browser_interrupt=False):
         # This cannot detect a chat created and closed between observations.
         try:
             for attempt in range(5):
-                results = await asyncio.gather(*(asyncio.to_thread(Conversation(c["handle"]).verify, include_visible=True)
-                                                 for c in data["conversations"]), return_exceptions=True)
+                # Shared browser profiles own one tab. Serialize navigation while
+                # inspecting scope; response monitoring remains independent.
+                results = []
+                for c in data["conversations"]:
+                    try:
+                        results.append(await asyncio.to_thread(Conversation(c["handle"]).verify, include_visible=True))
+                    except Exception as exc:
+                        results.append(exc)
                 errors = [r for r in results if isinstance(r, BaseException)]
                 if not errors:
                     break
                 states = [getattr(e, "state", "operation_failed") for e in errors]
-                data["lastScopeErrors"] = states
+                data["lastScopeErrors"] = [
+                    {"state": state, "operation": getattr(error, "operation", "unknown"),
+                     "kind": getattr(error, "error_kind", "Error")}
+                    for state, error in zip(states, errors)]
                 if any(not isinstance(e, ConversationError) or e.state not in (
                         "service_unavailable", "conversation_unavailable") for e in errors):
                     raise RuntimeError("scope_unavailable")

@@ -308,3 +308,37 @@ def test_identity_mismatch_isolated_from_other_retrieval(tmp_path):
         asyncio.run(e.run(tmp_path / "checkpoint.json", data))
     assert data["metrics"]["identityViolations"] == 1
     assert data["metrics"]["retrievalSucceeded"] == 1
+
+def test_scope_serializes_shared_browser_navigation(tmp_path):
+    import threading
+    import time
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    class Fake:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def verify(self, **kwargs):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.02)
+            with lock:
+                active -= 1
+            return dict(verified=True, conversationId=self.handle, visibleConversationIds=["a", "b"])
+
+    class StopTest(BaseException):
+        pass
+
+    async def stop_submission(*args):
+        raise StopTest()
+
+    data = dict(started=time.time(), duration=1, interval=900, session=0, metrics=e.metrics(), coverageGaps=[],
+                conversations=[dict(handle=h, id=h, requests=[]) for h in ("a", "b")])
+    with patch.object(e, "Conversation", Fake), patch.object(e, "submit", stop_submission), pytest.raises(StopTest):
+        asyncio.run(e.run(tmp_path / "checkpoint.json", data))
+    assert peak == 1
+    assert data["scopeChecks"] == 1
