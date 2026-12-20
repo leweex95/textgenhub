@@ -13,3 +13,17 @@ export function readComposerText(selectors) {
   }
   return '';
 }
+
+// Let the editor process real input events when replacing a stale draft.
+// Direct DOM mutation can leave the editor's internal document unchanged.
+export async function replaceComposerText(page, selector, prompt) {
+  await page.focus(selector);
+  await page.keyboard.down('Control');
+  try { await page.keyboard.press('A'); } finally { await page.keyboard.up('Control'); }
+  await page.keyboard.press('Backspace');
+  await page.waitForFunction(selectors => {
+    const el = document.querySelector(selectors);
+    return !!el && !(el.innerText || el.value || '').trim();
+  }, { timeout: 5000 }, selector);
+  await page.keyboard.sendCharacter(prompt);
+}
