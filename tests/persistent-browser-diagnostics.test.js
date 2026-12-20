@@ -33,7 +33,7 @@ describe('Persistent browser diagnostics', function () {
       waitForSelector: async selector => {
         assert.match(selector, /aria-label="Send"/);
         events.push('found');
-        return { click: async () => { events.push('click'); throw Error('lost'); } };
+        return { evaluate: async () => { events.push('click'); throw Error('lost'); } };
       }
     }, async () => { events.push('journal'); }), /lost/);
     assert.deepEqual(events, ['found', 'journal', 'click']);
