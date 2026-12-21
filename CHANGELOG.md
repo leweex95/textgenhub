@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.4.3 - 2026-12-21
+
+- Reuse one ChatGPT tab per browser session and remove duplicate ChatGPT tabs.
+- Preserve unrelated tabs and defer persistent page selection until profile verification.
+
 ## 3.4.2 - 2026-12-20
 
 - Add persistent addressed ChatGPT conversations, durable recovery and multi-conversation monitoring.
