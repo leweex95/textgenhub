@@ -12,6 +12,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 function getSessionsFilePath() {
+  if (process.env.TEXTGENHUB_SESSIONS_FILE) return path.resolve(process.env.TEXTGENHUB_SESSIONS_FILE);
   if (process.platform === 'win32') {
     const localAppData = process.env.LOCALAPPDATA || path.join('C:\\Users', process.env.USERNAME || 'Default', 'AppData', 'Local');
     return path.join(localAppData, 'textgenhub', 'sessions.json');
@@ -380,8 +381,10 @@ function parseArgs() {
     const userDataDir = selectedSession.userDataDir || getDefaultUserDataDir();
 
     try {
-      ({ browser, page } = await connectToExistingChrome({ browserURL, createPageIfMissing: Boolean(prompt || deleteConversationId) }));
+      ({ browser, page } = await connectToExistingChrome({ browserURL, createPageIfMissing: Boolean(prompt || deleteConversationId),
+        deferPage: closeBrowser && !prompt && !deleteConversationId }));
     } catch (connectError) {
+      if (connectError.browserConnected) throw connectError;
       if (closeBrowser && !prompt && !deleteConversationId) {
         if (!raw && format === 'json') {
           console.log(JSON.stringify({ event: 'session_already_closed', message: 'No running session found to close', sessionIndex: targetSession }));

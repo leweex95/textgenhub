@@ -74,9 +74,9 @@ function getSession(index) {
 async function connected(session) {
   const port = session.debugPort || 9222;
   try {
-    return await connectToExistingChrome({ browserURL: 'http://127.0.0.1:' + port, createPageIfMissing: true });
+    return await connectToExistingChrome({ browserURL: 'http://127.0.0.1:' + port, deferPage: true });
   } catch {
-    return await launchControlledChromium({ userDataDir: session.userDataDir, debugPort: port, headless: false });
+    return await launchControlledChromium({ userDataDir: session.userDataDir, debugPort: port, headless: false, initialUrl: null });
   }
 }
 async function verifyProfile(browser, session) {
@@ -176,13 +176,11 @@ async function main() {
       try {
         ({ browser } = await connected(session));
         await verifyProfile(browser, session);
-        const page = await browser.newPage();
-        try {
-          await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
-          await ensureLoggedIn(page);
-          const dom = await snapshot(page, {});
-          if (dom.problem) throw fail(dom.problem, 'service_condition');
-        } finally { await page.close().catch(() => {}); }
+        const page = await managedPage(browser);
+        await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await ensureLoggedIn(page);
+        const dom = await snapshot(page, {});
+        if (dom.problem) throw fail(dom.problem, 'service_condition');
         return await transaction(registry => {
           if (registry.accountRestrictions) delete registry.accountRestrictions[key];
           writeRegistry(registry);
