@@ -1,20 +1,26 @@
-// The persistent provider owns the verified profile's tabs. The operator has
-// requested one managed tab; extension and stale chat tabs are closed as well.
+// Only ChatGPT tabs belong to this cleanup. Other providers may share the browser.
+export function isChatPage(page) {
+  try {
+    const url = new URL(page.url());
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+      ['chatgpt.com', 'chat.openai.com'].includes(url.hostname);
+  } catch { return false; }
+}
+
+// Call while holding the browser session lock. Prefer the addressed conversation.
 export async function managedPage(browser, conversationId, conversationIdFrom) {
   const pages = await browser.pages();
-  const chatPage = page => {
-    try { return ['chatgpt.com', 'chat.openai.com'].includes(new URL(page.url()).hostname); }
-    catch { return false; }
-  };
-  const page = (conversationId && pages.find(p => conversationIdFrom(p.url()) === conversationId)) ||
-    pages.find(chatPage) || await browser.newPage();
+  const chatPages = pages.filter(isChatPage);
+  const page = (conversationId && chatPages.find(p => conversationIdFrom(p.url()) === conversationId)) ||
+    chatPages[0] || pages.find(p => ['about:blank', 'chrome://newtab/'].includes(p.url())) ||
+    await browser.newPage();
   await closeOtherPages(browser, page);
   return page;
 }
 
 export async function closeOtherPages(browser, page) {
   for (const other of await browser.pages()) {
-    if (other !== page) await other.close();
+    if (other !== page && isChatPage(other)) await other.close();
   }
 }
 

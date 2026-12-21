@@ -4,6 +4,7 @@ import puppeteer from 'puppeteer';
 import { NoPageError, LoginRequiredError, SessionInvalidError, ScrapeError, SubmissionUncertainError, ResponseTimeoutError } from './errors.js';
 import { globalLogger } from './logger.js';
 import { clickPersistentSubmit } from './persistent-submit.js';
+import { managedPage, isChatPage } from './managed-page.js';
 
 const CHATGPT_URL = 'https://chatgpt.com';
 const AUTH_API = '/api/auth/session';
@@ -40,21 +41,11 @@ async function positionWindowAtBottom(page) {
   }
 }
 
-async function findChatGPTPage(pages, urlMatch = 'chatgpt') {
-  for (const page of pages) {
-    const url = page.url();
-    if (url.includes(urlMatch) || url.includes('chat.openai.com') || url.includes('chatgpt.com')) {
-      return page;
-    }
-  }
-  return null;
-}
-
 export async function connectToExistingChrome({
   browserURL = 'http://127.0.0.1:9222',
-  findUrlMatch = 'chatgpt',
   userDataDir,
-  createPageIfMissing = false
+  createPageIfMissing = false,
+  deferPage = false
 } = {}) {
   try {
     const browser = await puppeteer.connect({
@@ -63,27 +54,21 @@ export async function connectToExistingChrome({
     });
     globalLogger.connected(browserURL);
 
-    const pages = await browser.pages();
-    let page = await findChatGPTPage(pages, findUrlMatch);
-    if (!page && createPageIfMissing) {
-      // A running browser without a ChatGPT tab is not a failed browser.
-      page = pages.find(p => p.url() === 'about:blank' || p.url() === 'chrome://newtab/') || await browser.newPage();
-    }
-
-    if (!page) {
-      await browser.disconnect();
-      globalLogger.error('ChatGPT page not found', { pagesCount: pages.length });
-      throw new NoPageError(`ChatGPT page not found among ${pages.length} pages`);
-    }
-
-    // Position window at bottom of screen with minimal visibility
     try {
+      if (deferPage) return { browser, page: null };
+      const pages = await browser.pages();
+      if (!pages.some(isChatPage) && !createPageIfMissing) {
+        throw new NoPageError(`ChatGPT page not found among ${pages.length} pages`);
+      }
+      const page = await managedPage(browser);
       await positionWindowAtBottom(page);
-    } catch (positionError) {
-      // Ignore positioning errors for existing connections
-    }
 
-    return { browser, page };
+      return { browser, page };
+    } catch (error) {
+      await browser.disconnect().catch(() => {});
+      error.browserConnected = true;
+      throw error;
+    }
   } catch (error) {
     globalLogger.error('Failed to connect to existing Chrome', { error: error.message });
     throw error;
@@ -197,11 +182,9 @@ export async function launchControlledChromium({
       }
     }
 
-    const pages = await browser.pages();
-    const page = initialUrl === CHATGPT_URL
-      ? await findChatGPTPage(pages) || pages.find(p => p.url() === 'about:blank' || p.url() === 'chrome://newtab/') || await browser.newPage()
-      : await browser.newPage();
-    if (initialUrl === CHATGPT_URL ? !await findChatGPTPage([page]) : true) {
+    if (initialUrl === null) return { browser, page: null };
+    const page = initialUrl === CHATGPT_URL ? await managedPage(browser) : await browser.newPage();
+    if (initialUrl === CHATGPT_URL ? !isChatPage(page) : true) {
       await page.goto(initialUrl, { waitUntil: initialUrl === CHATGPT_URL ? 'networkidle2' : 'domcontentloaded' });
     }
 
@@ -291,20 +274,20 @@ export async function oneShotLoginFlow(userDataDir) {
       ]
     });
 
-    const page = await browser.newPage();
+    const page = await managedPage(browser);
     await page.goto(CHATGPT_URL, { waitUntil: 'networkidle2' });
 
     globalLogger.info('Opened ChatGPT in browser. Please log in manually.');
-    console.log('\n✓ ChatGPT browser window opened.');
-    console.log('✓ Please complete the login process manually in the browser.');
-    console.log('✓ Once logged in, press Enter here to continue...\n');
+    console.log('\nĂ˘Ĺ›â€ś ChatGPT browser window opened.');
+    console.log('Ă˘Ĺ›â€ś Please complete the login process manually in the browser.');
+    console.log('Ă˘Ĺ›â€ś Once logged in, press Enter here to continue...\n');
 
     await waitForUserInput();
 
     const loggedIn = await ensureLoggedIn(page);
     if (loggedIn) {
       globalLogger.info('Login successful, session persisted', { userDataDir });
-      console.log('\n✓ Login successful! Session persisted.\n');
+      console.log('\nĂ˘Ĺ›â€ś Login successful! Session persisted.\n');
     }
 
     return true;
@@ -863,7 +846,7 @@ async function typeWithDelay(page, text, selector, typingSpeed = null) {
       }
       // Convert typing speed (seconds per character) to milliseconds
       const baseDelay = typingSpeed * 1000;
-      // Apply ±20% randomization around the base delay
+      // Apply Ă‚Â±20% randomization around the base delay
       const delay = Math.random() * (baseDelay * 0.2) + (baseDelay * 0.8);
       await new Promise(resolve => setTimeout(resolve, delay));
     }
