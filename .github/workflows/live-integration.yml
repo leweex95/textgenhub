@@ -83,7 +83,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: leweex95/psyche
-          ref: 18aacd74bcbde9b9d8c46d10b5700ae2ef27feca
+          ref: be2bccff79bde2de4c29534cddaa7a7e898742cd
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -98,7 +98,7 @@ jobs:
           CI_DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           if ($env:CI_DEEPSEEK_KEY) { $env:DEEPSEEK_API_KEY = $env:CI_DEEPSEEK_KEY }
-          & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" evals/memory_optimization.py --execute
+          & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" evals/memory_optimization.py --experiment memory-v3 --execute
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload sanitized experiment evidence
         if: always()
