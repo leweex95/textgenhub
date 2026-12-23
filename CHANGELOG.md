@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.5 - 2026-12-23
+
+- Add DeepSeek cache-read, cache-miss and output token breakdowns with per-category tariff estimates.
+- Summarize usage in workflow artifacts alongside account balance reconciliation.
+- Preserve text-only API responses and leave incomplete usage unpriced.
+
 ## 3.4.4 - 2026-12-23
 
 - Capture DeepSeek account balance snapshots around live workflows and publish sanitized reconciliation artifacts.
