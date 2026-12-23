@@ -74,6 +74,11 @@ jobs:
     runs-on: [self-hosted, Windows]
     timeout-minutes: 180
     steps:
+      - name: Check DeepSeek secret availability
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DEEPSEEK_API_KEY)) { throw 'DeepSeek Actions secret unavailable' }
       - name: Checkout exact Psyche experiment
         uses: actions/checkout@v4
         with:
