@@ -4,6 +4,11 @@ DeepSeek API provider - DeepSeek's official API.
 import os
 import argparse
 import requests
+from datetime import datetime, timezone
+try:
+    from .usage import record_response
+except ImportError:  # Direct execution of this module
+    from usage import record_response
 
 
 def ask(
@@ -14,7 +19,8 @@ def ask(
     timeout: int = 120,
     system_prompt: str | None = None,
     temperature: float | None = None,
-    max_tokens: int | None = None, 
+    max_tokens: int | None = None,
+    on_usage=None,
 ) -> str:
     """Send a prompt to DeepSeek API and return the response."""
     api_key = api_key or os.environ.get("DEEPSEEK_API_KEY")
@@ -48,6 +54,7 @@ def ask(
         body["max_tokens"] = max_tokens
 
     try:
+        started = datetime.now(timezone.utc)
         response = requests.post(url, headers=headers, json=body, timeout=timeout)
     except requests.exceptions.ConnectionError as e:
         raise RuntimeError(f"Failed to connect to DeepSeek API. Check your internet connection. Error message: {e}")
@@ -60,7 +67,18 @@ def ask(
     if status_code != 200:
         raise RuntimeError(f"DeepSeek API error {status_code}")
     
-    return response.json()["choices"][0]["message"]["content"]
+    payload = response.json()
+    usage = record_response(payload, base_url, started)
+    if on_usage is not None:
+        on_usage(usage)
+    return payload["choices"][0]["message"]["content"]
+
+
+def ask_with_usage(prompt: str, **kwargs):
+    """Return the response text and a sanitized usage/cost breakdown."""
+    captured = []
+    response = ask(prompt, on_usage=captured.append, **kwargs)
+    return response, captured[0]
 
 
 class DeepSeekAPI:

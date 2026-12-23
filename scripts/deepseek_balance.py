@@ -79,6 +79,8 @@ def main():
         except (OSError, ValueError):
             before = {}
         report = {"run_id": record["run_id"], "run_attempt": record["run_attempt"],
+                  "started_at_utc": before.get("captured_at_utc"),
+                  "finished_at_utc": record["captured_at_utc"],
                   "account_balance_decrease": reconcile(before, record),
                   "scope": "account_wide", "verified_run_cost": None,
                   "note": "Concurrent usage, credits, top-ups, rounding and settlement delay can affect the delta."}
