@@ -1,3 +1,3 @@
-from .deepseek import ask, DeepSeekAPI
+from .deepseek import ask, ask_with_usage, DeepSeekAPI
 
-__all__ = ["ask", "DeepSeekAPI"]
+__all__ = ["ask", "ask_with_usage", "DeepSeekAPI"]

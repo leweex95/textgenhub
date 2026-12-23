@@ -73,6 +73,7 @@ jobs:
         env:
           TEXTGENHUB_LIVE_PROVIDERS: ${{ inputs.live_providers || 'chatgpt,deepseek,perplexity,grok,deepseek-api,ollama' }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_USAGE_LOG: ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/usage.jsonl
         run: poetry run pytest -m "integration" --tb=short
 
       - name: Reconcile DeepSeek balance after execution
@@ -81,12 +82,17 @@ jobs:
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: python scripts/deepseek_balance.py after --directory "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+      - name: Summarize DeepSeek token costs
+        if: always() && steps.balance_before.outcome != 'skipped'
+        run: python scripts/deepseek_usage_report.py --input "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT\usage.jsonl" --window "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT\reconciliation.json" --output "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT\usage-breakdown.json"
       - name: Upload account balance reconciliation
         if: always() && steps.balance_before.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/reconciliation.json
+          path: |
+            ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/reconciliation.json
+            ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/usage-breakdown.json
           if-no-files-found: warn
           retention-days: 30
 
@@ -149,12 +155,17 @@ jobs:
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: python balance-tools/scripts/deepseek_balance.py after --directory "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+      - name: Summarize DeepSeek token costs
+        if: always() && steps.balance_before.outcome != 'skipped'
+        run: python balance-tools/scripts/deepseek_usage_report.py --input evals/results/memory-optimization/development/usage.jsonl --input evals/results/memory-optimization/held-out/usage.jsonl --window "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT\reconciliation.json" --output "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT\usage-breakdown.json"
       - name: Upload account balance reconciliation
         if: always() && steps.balance_before.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/reconciliation.json
+          path: |
+            ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/reconciliation.json
+            ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/usage-breakdown.json
           if-no-files-found: warn
           retention-days: 30
       - name: Upload sanitized experiment evidence
