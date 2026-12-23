@@ -58,6 +58,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("before", "after"))
     parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument("--require-available", action="store_true")
     args = parser.parse_args()
     args.directory.mkdir(parents=True, exist_ok=True)
     record = {"phase": args.phase, "captured_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -85,6 +86,8 @@ def main():
         print(json.dumps(report, sort_keys=True), flush=True)
         for phase in ("before", "after"):
             (args.directory / (phase + ".json")).unlink(missing_ok=True)
+    if args.require_available and record["status"] != "ok":
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
