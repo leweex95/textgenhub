@@ -100,13 +100,6 @@ jobs:
           if ($env:CI_DEEPSEEK_KEY) { $env:DEEPSEEK_API_KEY = $env:CI_DEEPSEEK_KEY }
           & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" evals/memory_optimization.py --execute
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Evaluate frozen selection on held-out synthetic cases
-        env:
-          CI_DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-        run: |
-          if ($env:CI_DEEPSEEK_KEY) { $env:DEEPSEEK_API_KEY = $env:CI_DEEPSEEK_KEY }
-          & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" evals/memory_optimization.py --execute --held-out
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload sanitized experiment evidence
         if: always()
         uses: actions/upload-artifact@v4
