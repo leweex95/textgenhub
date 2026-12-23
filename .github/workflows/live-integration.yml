@@ -83,7 +83,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: leweex95/psyche
-          ref: 7d7e3df0a06b76c4d26aa36878c35e5bab960b19
+          ref: 17a2a46bca603be37281773481c8301f6a525696
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
