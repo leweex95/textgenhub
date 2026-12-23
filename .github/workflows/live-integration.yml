@@ -18,7 +18,7 @@ permissions:
 
 # One live suite at a time; a new explicit request supersedes stale queued/running requests.
 concurrency:
-  group: textgenhub-live-integration
+  group: ${{ github.ref_name == 'p0/memory-synthetic-v1' && 'psyche-synthetic-memory' || 'textgenhub-live-integration' }}
   cancel-in-progress: true
 
 jobs:
@@ -71,31 +71,36 @@ jobs:
 
   psyche-synthetic-memory:
     if: github.event_name == 'push' && github.ref_name == 'p0/memory-synthetic-v1' && github.run_attempt == 1 && github.event.head_commit.message == 'Run authorized synthetic Psyche memory experiment'
-    runs-on: windows-2025
+    runs-on: [self-hosted, Windows]
     timeout-minutes: 180
     steps:
       - name: Checkout exact Psyche experiment
         uses: actions/checkout@v4
         with:
           repository: leweex95/psyche
-          ref: 0740ee26c277e4d850390ea17a9259ca1b1cc0b4
+          ref: 479aebdef07d9f0d8caefa9d6bbbefb55e8f39f2
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install Psyche
-        run: python -m pip install -e .
+      - name: Install Psyche in an isolated environment
+        run: |
+          python -m venv "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID"
+          & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" -m pip install -e .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run bounded synthetic development experiment
         env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          CI_DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
-          python evals/memory_optimization.py --execute
+          if ($env:CI_DEEPSEEK_KEY) { $env:DEEPSEEK_API_KEY = $env:CI_DEEPSEEK_KEY }
+          & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" evals/memory_optimization.py --execute
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Evaluate frozen selection on held-out synthetic cases
         env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          CI_DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
-          python evals/memory_optimization.py --execute --held-out
+          if ($env:CI_DEEPSEEK_KEY) { $env:DEEPSEEK_API_KEY = $env:CI_DEEPSEEK_KEY }
+          & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" evals/memory_optimization.py --execute --held-out
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload sanitized experiment evidence
         if: always()
