@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.4 - 2026-12-23
+
+- Capture DeepSeek account balance snapshots around live workflows and publish sanitized reconciliation artifacts.
+- Add offline balance reconciliation tests and a balance-only verification job.
+- Preserve account-wide attribution limits and keep credentials and raw balances out of logs.
+
+
 ## 3.4.3 - 2026-12-21
 
 - Reuse one ChatGPT tab per browser session and remove duplicate ChatGPT tabs.
