@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'integration/**'
+      - 'p0/memory-synthetic-v1'
   workflow_dispatch:
     inputs:
       live_providers:
@@ -17,11 +18,12 @@ permissions:
 
 # One live suite at a time; a new explicit request supersedes stale queued/running requests.
 concurrency:
-  group: textgenhub-live-integration
+  group: ${{ github.ref_name == 'p0/memory-synthetic-v1' && 'psyche-synthetic-memory' || 'textgenhub-live-integration' }}
   cancel-in-progress: true
 
 jobs:
   integration-test:
+    if: github.ref_name != 'p0/memory-synthetic-v1'
     runs-on: [self-hosted, Windows]
     timeout-minutes: 45
     # Windows PowerShell is built in; PowerShell 7 is not installed on this runner.
@@ -60,9 +62,149 @@ jobs:
         if: github.ref_name == 'integration/chatgpt-deletion'
         run: node tests/live-chatgpt-deletion.mjs
 
+      - name: Capture DeepSeek balance
+        id: balance_before
+        if: github.ref_name != 'integration/chatgpt-deletion'
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: python scripts/deepseek_balance.py before --directory "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
       - name: Run integration tests
         if: github.ref_name != 'integration/chatgpt-deletion'
         env:
           TEXTGENHUB_LIVE_PROVIDERS: ${{ inputs.live_providers || 'chatgpt,deepseek,perplexity,grok,deepseek-api,ollama' }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: poetry run pytest -m "integration" --tb=short
+
+      - name: Reconcile DeepSeek balance after execution
+        id: balance_after
+        if: always() && steps.balance_before.outcome != 'skipped'
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: python scripts/deepseek_balance.py after --directory "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+      - name: Upload account balance reconciliation
+        if: always() && steps.balance_before.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/reconciliation.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  psyche-synthetic-memory:
+    if: github.event_name == 'push' && github.ref_name == 'p0/memory-synthetic-v1' && github.run_attempt == 1 && (github.event.head_commit.message == 'Run authorized synthetic Psyche memory experiment' || github.event.head_commit.message == 'Run frozen synthetic Psyche memory qualification')
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 180
+    steps:
+      - name: Check DeepSeek secret availability
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DEEPSEEK_API_KEY)) { throw 'DeepSeek Actions secret unavailable' }
+      - name: Checkout exact Psyche experiment
+        uses: actions/checkout@v4
+        with:
+          repository: leweex95/psyche
+          ref: 35a37dc8dd0d8a196414592ae6879797e51a7ae5
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Checkout balance tools
+        uses: actions/checkout@v4
+        with:
+          path: balance-tools
+          persist-credentials: false
+      - name: Install Psyche in an isolated environment
+        run: |
+          python -m venv "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID"
+          & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" -m pip install -e .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Capture DeepSeek balance
+        id: balance_before
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: python balance-tools/scripts/deepseek_balance.py before --directory "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+      - name: Run bounded synthetic development experiment
+        if: github.event.head_commit.message == 'Run authorized synthetic Psyche memory experiment'
+        env:
+          CI_DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if ($env:CI_DEEPSEEK_KEY) { $env:DEEPSEEK_API_KEY = $env:CI_DEEPSEEK_KEY }
+          $env:PSYCHE_MEMORY_STOP = Join-Path $env:LOCALAPPDATA 'PSYCHE\memory-qualification\STOP'
+          & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" evals/memory_optimization.py --experiment memory-v4 --execute
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Qualify frozen synthetic selection once
+        if: github.event.head_commit.message == 'Run frozen synthetic Psyche memory qualification'
+        env:
+          CI_DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if ($env:CI_DEEPSEEK_KEY) { $env:DEEPSEEK_API_KEY = $env:CI_DEEPSEEK_KEY }
+          $env:PSYCHE_MEMORY_QUALIFICATION_STATE = Join-Path $env:LOCALAPPDATA 'PSYCHE\memory-qualification'
+          $env:PSYCHE_MEMORY_STOP = Join-Path $env:PSYCHE_MEMORY_QUALIFICATION_STATE 'STOP'
+          & "$env:RUNNER_TEMP\psyche-memory-$env:GITHUB_RUN_ID\Scripts\python.exe" evals/memory_optimization.py --execute --held-out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Reconcile DeepSeek balance after execution
+        id: balance_after
+        if: always() && steps.balance_before.outcome != 'skipped'
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: python balance-tools/scripts/deepseek_balance.py after --directory "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+      - name: Upload account balance reconciliation
+        if: always() && steps.balance_before.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/reconciliation.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Upload sanitized experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-memory-evidence
+          path: |
+            evals/results/memory-optimization/development/plan.json
+            evals/results/memory-optimization/development/report.json
+            evals/results/memory-optimization/development/usage.jsonl
+            evals/results/memory-optimization/development/*-diagnostics.json
+            evals/results/memory-optimization/development-selection.json
+            evals/results/memory-optimization/held-out/plan.json
+            evals/results/memory-optimization/held-out/report.json
+            evals/results/memory-optimization/held-out/usage.jsonl
+          if-no-files-found: warn
+
+  verify-deepseek-balance:
+    if: github.event_name == 'push' && github.ref_name == 'p0/memory-synthetic-v1' && github.run_attempt == 1 && github.event.head_commit.message == 'Verify DeepSeek balance snapshots'
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test balance reconciliation
+        run: python -m unittest discover -s tests -p test_deepseek_balance.py
+      - name: Capture DeepSeek balance
+        id: balance_before
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: python scripts/deepseek_balance.py before --require-available --directory "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+      - name: Reconcile DeepSeek balance after execution
+        id: balance_after
+        if: always() && steps.balance_before.outcome != 'skipped'
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: python scripts/deepseek_balance.py after --require-available --directory "$env:RUNNER_TEMP\deepseek-balance-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+      - name: Upload account balance reconciliation
+        if: always() && steps.balance_before.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deepseek-balance-${{ github.run_id }}-${{ github.run_attempt }}/reconciliation.json
+          if-no-files-found: warn
+          retention-days: 30
