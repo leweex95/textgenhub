@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'integration/**'
+      - 'p0/memory-synthetic-v1'
   workflow_dispatch:
     inputs:
       live_providers:
@@ -22,6 +23,7 @@ concurrency:
 
 jobs:
   integration-test:
+    if: github.ref_name != 'p0/memory-synthetic-v1'
     runs-on: [self-hosted, Windows]
     timeout-minutes: 45
     # Windows PowerShell is built in; PowerShell 7 is not installed on this runner.
@@ -66,3 +68,46 @@ jobs:
           TEXTGENHUB_LIVE_PROVIDERS: ${{ inputs.live_providers || 'chatgpt,deepseek,perplexity,grok,deepseek-api,ollama' }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: poetry run pytest -m "integration" --tb=short
+
+  psyche-synthetic-memory:
+    if: github.event_name == 'push' && github.ref_name == 'p0/memory-synthetic-v1' && github.run_attempt == 1 && github.event.head_commit.message == 'Run authorized synthetic Psyche memory experiment'
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact Psyche experiment
+        uses: actions/checkout@v4
+        with:
+          repository: leweex95/psyche
+          ref: 0740ee26c277e4d850390ea17a9259ca1b1cc0b4
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Psyche
+        run: python -m pip install -e .
+      - name: Run bounded synthetic development experiment
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          python evals/memory_optimization.py --execute
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Evaluate frozen selection on held-out synthetic cases
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          python evals/memory_optimization.py --execute --held-out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload sanitized experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-memory-evidence
+          path: |
+            evals/results/memory-optimization/development/plan.json
+            evals/results/memory-optimization/development/report.json
+            evals/results/memory-optimization/development/usage.jsonl
+            evals/results/memory-optimization/development-selection.json
+            evals/results/memory-optimization/held-out/plan.json
+            evals/results/memory-optimization/held-out/report.json
+            evals/results/memory-optimization/held-out/usage.jsonl
+          if-no-files-found: warn
