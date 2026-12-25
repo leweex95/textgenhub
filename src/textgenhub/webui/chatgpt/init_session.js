@@ -5,6 +5,7 @@ import readline from 'readline';
 import { fileURLToPath } from 'url';
 
 import { connectToExistingChrome, ensureLoggedIn, launchControlledChromium } from './lib/index.js';
+import { pickAvailablePort } from './lib/available-port.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -104,29 +105,6 @@ function saveSessions(data) {
   fs.writeFileSync(getSessionsFilePath(), JSON.stringify(data, null, 2), 'utf-8');
 }
 
-async function isPortActive(port) {
-  try {
-    const res = await fetch(`http://127.0.0.1:${port}/json/version`, { method: 'GET' });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-async function pickAvailablePort(startPort = 9222, maxTries = 200) {
-  for (let i = 0; i < maxTries; i++) {
-    const port = startPort + i;
-    // Treat port as available if debugging endpoint isn't responding.
-    // This is simple and works well for local usage.
-    // eslint-disable-next-line no-await-in-loop
-    const active = await isPortActive(port);
-    if (!active) {
-      return port;
-    }
-  }
-  throw new Error('Unable to find an available debug port');
-}
-
 function promptEnter(message) {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -179,6 +157,7 @@ function parseArgs() {
   sessionsData.sessions = sessionsData.sessions || [];
 
   const usedIndexes = new Set(sessionsData.sessions.map((s) => s.index));
+  const registeredSessions = [...sessionsData.sessions];
   let nextIndex;
 
   if (requestedIndex !== null) {
@@ -194,7 +173,7 @@ function parseArgs() {
     }
   }
 
-  const debugPort = await pickAvailablePort(9222);
+  const debugPort = await pickAvailablePort(registeredSessions, getSessionsFilePath());
   const id = `chatgpt-session-${Date.now()}`;
   const centralDir = getCentralSessionsDir();
   const userDataDir = path.join(centralDir, id);
